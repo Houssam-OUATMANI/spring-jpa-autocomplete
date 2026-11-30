@@ -5,6 +5,33 @@ All notable changes to the "Spring Data JPA Tools" extension will be documented 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
 
+## [3.0.0] - 2026-11-30
+
+### Added
+
+- **Full Spring Boot Kotlin Support (`.kt`)**:
+  - **Kotlin Model & Document Indexing**: Parses Kotlin `class` and `data class` declarations with `@Entity`, `@Table`, `@MappedSuperclass`, `@Embeddable`, `@Document`, `@Id`/`@EmbeddedId`, `@Column`, `@Field`, and JPA relationships from both primary constructor properties and class bodies.
+  - **Kotlin Repositories & Coroutines**: Full support for `interface MyRepo : JpaRepository<User, UUID>` and `CoroutineCrudRepository<T, ID>`, including `suspend fun`, `Flow<T>`, nullable types (`User?`, `String?`), and repositories whose interface name does not end in `Repository`.
+  - **Kotlin Diagnostics, Hover, Quick-Fixes & Code Generation**: Derived query and `@Query` validation for `fun method(param: Type): ReturnType` signatures, JPQL/MongoDB hover previews, Kotlin-formatted `MISSING_PARAMETER` quick-fixes, `Spring JPA: Generate Repository Method` in Kotlin syntax, and embedded JPQL/SQL/JSON syntax highlighting (`source.kotlin`).
+- **Flyway & Liquibase Migration Schema Integration**:
+  - Parses Flyway SQL scripts (`CREATE TABLE`, `ALTER TABLE ... ADD [COLUMN]`) and Liquibase XML changelogs (`<createTable>`, `<addColumn>`) under `db/migration` and `db/changelog`, with live file watchers.
+  - Enriches Native SQL completion with migration-defined tables/columns and validates `alias.column` references against both `@Table`/`@Column` metadata and migration schemas (`UNKNOWN_SQL_COLUMN`).
+- **Derived Query Hover Preview**:
+  - Hovering over a derived query method (`findByEmailIgnoreCaseAndActiveIsTrue`, etc.) displays the equivalent JPQL query (or MongoDB `@Query` JSON filter).
+- **Spring Data 3 / 4 & Reactive Support**:
+  - Supports reactive return types (`Mono<T>`, `Flux<T>`), scroll pagination (`Window<T>`, `ScrollPosition`), and dynamic projections (`<T> List<T> findBy...(..., Class<T> type)`).
+- **Advanced Derived Query & JPA Entity Diagnostics**:
+  - `INVALID_OPERATOR_FOR_TYPE`: Flags `IgnoreCase` on non-`String` properties, text operators (`StartingWith`, `Containing`, `Like`, etc.) on incompatible scalar types, and `True`/`False` on non-boolean properties.
+  - `LOMBOK_DATA_ON_ENTITY`: Warns when `@Data` or `@ToString` is used on `@Entity` classes with JPA relationships.
+  - `MISSING_NO_ARG_CONSTRUCTOR`: Warns when an `@Entity` declares parameterized constructors without a no-argument constructor or `@NoArgsConstructor`.
+
+### Performance & Architecture
+
+- **Dedicated Disk Cache (`storageUri`)**: Moved entity index persistence out of `workspaceState` SQLite Memento into `entity-index-cache.json` under `context.storageUri` for faster startup and cleaner workspace state.
+- **Recursive Relation Discovery**: On-demand discovery now resolves related `@ManyToOne` / `@OneToMany` / `@Embedded` entities alongside `@MappedSuperclass` hierarchies so nested derived queries (`findByCustomerEmail`) work immediately in new microservices.
+- **Zero-Allocation JPQL String Masking & Modular Architecture**: Eliminated character-array spread allocations in `maskJpqlNonPropertyTokens`, propagated `contextUri` into JPQL validation for microservice isolation, and split `extension.ts` / `entityDiscovery.ts` into focused modules.
+
+
 ## [2.2.0] - 2026-11-16
 
 ### Fixed

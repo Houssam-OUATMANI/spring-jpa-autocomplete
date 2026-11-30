@@ -1,12 +1,12 @@
 # Spring Data JPA & MongoDB Tools
 
-**Version 2.2.0**
+**Version 3.0.0**
 
 [Install from Visual Studio Code Marketplace](https://marketplace.visualstudio.com/items?itemName=houssam-ouatmani.spring-jpa-autocomplete)
 <br>
 [Install from Open VSX Registry](https://open-vsx.org/extension/houssam-ouatmani/spring-jpa-autocomplete)
 
-Write Spring Data JPA and MongoDB repositories with context-aware completion, live query diagnostics, one-step fixes, and navigation between repository code and data models.
+Write Spring Data JPA and MongoDB repositories in Java and Kotlin with context-aware completion, live query diagnostics, one-step fixes, and navigation between repository code and data models.
 
 ## See It in Action
 
@@ -78,7 +78,33 @@ The Quick Fix infers the three property types and adds all required parameters t
 List<User> searchByEmail(@Param("email") String email);
 ```
 
-Native query strings receive SQL syntax highlighting and mapped table / column suggestions from `@Table`, `@Column`, and `@JoinColumn`. `@NativeQuery` is supported as well. The extension also recognizes common SQL dialect keywords for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and H2, with auto-detection from Spring/Hibernate settings or JDBC URLs and an override at workspace or file level.
+Native query strings receive SQL syntax highlighting, live column validation (`UNKNOWN_SQL_COLUMN`), and mapped table / column suggestions from `@Table`, `@Column`, `@JoinColumn`, plus Flyway (`db/migration/*.sql`) and Liquibase (`db/changelog/*.sql|xml`) migration scripts. `@NativeQuery` is supported as well. The extension also recognizes common SQL dialect keywords for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and H2, with auto-detection from Spring/Hibernate settings or JDBC URLs and an override at workspace or file level.
+
+### Work with Spring Boot Kotlin
+
+```kotlin
+@Entity
+@Table(name = "users")
+data class User(
+  @Id val id: UUID,
+  @Column(name = "user_email") val email: String,
+  val active: Boolean = true,
+  @ManyToOne val organization: Organization? = null
+)
+
+interface UserRepository : JpaRepository<User, UUID> {
+  fun findByEmailIgnoreCaseAndActiveIsTrue(email: String): User?
+
+  @Query("SELECT u FROM User u WHERE u.organization.name = :orgName")
+  fun findByOrganizationName(@Param("orgName") orgName: String): List<User>
+}
+
+interface ReactiveUserStore : CoroutineCrudRepository<User, UUID> {
+  suspend fun findByActiveIsTrue(): Flow<User>
+}
+```
+
+Kotlin `.kt` entities (`class` / `data class`) and repositories (`:` inheritance, `JpaRepository`, `CoroutineCrudRepository`, `suspend fun`, `Flow<T>`, nullable types) get derived-query completion, JPQL/Native SQL highlighting and validation, hover previews, CodeLens, navigation (`F12` / `Shift+F12` / `F2`), Kotlin quick-fixes, and `Spring JPA: Generate Repository Method` in Kotlin syntax.
 
 ### Work with Spring Data MongoDB
 
@@ -231,7 +257,7 @@ npm run test:unit
 
 Run `npm run package:check` to execute the release checks without creating a VSIX package.
 
-The latest release is `2.2.0`; see [CHANGELOG.md](CHANGELOG.md) for full release notes.
+The latest release is `3.0.0`; see [CHANGELOG.md](CHANGELOG.md) for full release notes.
 
 ## Requirements
 
