@@ -18,7 +18,7 @@ import { createMongoQueryCompletions, createMongoTemplateCompletions, isMongoRep
 
 export function registerSpringJpaCompletionProvider(entityIndex: WorkspaceEntityIndex): vscode.Disposable {
 	return vscode.languages.registerCompletionItemProvider(
-		{ language: 'java', scheme: 'file' },
+		[{ language: 'java', scheme: 'file' }, { language: 'kotlin', scheme: 'file' }],
 		{
 			async provideCompletionItems(document, position) {
 				const linePrefix = document.lineAt(position.line).text.slice(0, position.character);

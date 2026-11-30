@@ -35,7 +35,8 @@
 		"diagnostic"
 	],
 	"activationEvents": [
-		"onLanguage:java"
+		"onLanguage:java",
+		"onLanguage:kotlin"
 	],
 	"repository": {
 		"type": "git",

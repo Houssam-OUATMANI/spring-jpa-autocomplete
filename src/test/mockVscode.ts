@@ -134,6 +134,13 @@ export class CompletionItem {
 	constructor(public readonly label: string, public readonly kind?: CompletionItemKind) {}
 }
 
+export class Hover {
+	public contents: MarkdownString[];
+	constructor(contents: MarkdownString | MarkdownString[], public readonly range?: Range) {
+		this.contents = Array.isArray(contents) ? contents : [contents];
+	}
+}
+
 export class TextEdit {
 	constructor(public readonly range: Range, public readonly newText: string) {}
 	public static replace(range: Range, newText: string): TextEdit {

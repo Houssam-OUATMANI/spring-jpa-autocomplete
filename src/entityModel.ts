@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { maskJavaSource, parseJavaParameter, splitTopLevelParameters } from './javaParsing';
 import { parseEntityModelsAst } from './javaAstParser';
+import { parseKotlinEntityModels } from './kotlin/kotlinParser';
 
 export interface PropertyLocation {
 	readonly line: number;
@@ -75,6 +76,10 @@ export function parseEntityModels<TUri>(
 	uri: TUri,
 	projectionTypes?: ProjectionTypeInfo<TUri>[],
 ): EntityInfo<TUri>[] {
+	const uriStr = typeof uri === 'string' ? uri : (uri as { path?: string })?.path ?? '';
+	if (uriStr.toLowerCase().endsWith('.kt')) {
+		return parseKotlinEntityModels(text, uri, projectionTypes);
+	}
 	const hasEntityAnnotation = ENTITY_MODEL_ANNOTATION.test(text);
 	const hasMongoDocument = MONGO_DOCUMENT_ANNOTATION.test(text);
 	const hasRecord = RECORD_DECLARATION_KEYWORD.test(text);

@@ -4,7 +4,7 @@ import { isSameOrSharedModule } from '../workspace/moduleResolver';
 
 export class SpringJpaCodeLensProvider implements vscode.CodeLensProvider {
 	public async provideCodeLenses(document: vscode.TextDocument, _token: vscode.CancellationToken): Promise<vscode.CodeLens[]> {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
+		const isJava = document.languageId === 'java' || document.languageId === 'kotlin' || document.uri.path.endsWith('.java') || document.uri.path.endsWith('.kt');
 		if (!isJava) {
 			return [];
 		}

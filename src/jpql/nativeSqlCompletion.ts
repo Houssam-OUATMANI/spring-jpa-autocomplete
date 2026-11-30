@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { EntityInfo } from '../entityModel';
 import { extractAllJpqlQueries, JpqlQueryInfo } from './jpqlParser';
 import { SqlDialect } from './sqlDialect';
+import { getCachedMigrationSchema, loadMigrationSchema } from './migrationSchema';
 
 const COMMON_SQL_KEYWORDS = [
 	'SELECT', 'DISTINCT', 'FROM', 'WHERE', 'JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'OUTER JOIN', 'ON',
@@ -58,24 +59,45 @@ export function createNativeSqlCompletions(
 		new vscode.Position(position.line, position.character - partial.length),
 		position,
 	);
+	const migrationSchema = getCachedMigrationSchema(document.uri);
+	if (!migrationSchema) {
+		void loadMigrationSchema(document.uri);
+	}
 	const aliasEntities = resolveSqlAliases(query.queryContent, entities);
+	const aliasMigrationTables = resolveMigrationSqlAliases(query.queryContent, migrationSchema);
 	const tableContext = beforeCursor.match(/\b(?:FROM|JOIN)\s+([A-Za-z_$][\w$]*)?$/i);
 	const columnContext = beforeCursor.match(/\b([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)?$/);
 	let suggestions: SqlSuggestion[];
 
 	if (tableContext) {
-		suggestions = entities.map((entity) => ({
-			label: entity.tableName ?? entity.name,
-			detail: `Table for ${entity.name}`,
-			kind: vscode.CompletionItemKind.Class,
-		}));
-	} else if (columnContext && aliasEntities.has(columnContext[1].toLowerCase())) {
-		const entity = aliasEntities.get(columnContext[1].toLowerCase())!;
-		suggestions = entity.properties.map((property) => ({
-			label: property.columnName ?? property.name,
-			detail: `${entity.name}.${property.name}: ${property.type}`,
-			kind: vscode.CompletionItemKind.Field,
-		}));
+		suggestions = [
+			...entities.map((entity) => ({
+				label: entity.tableName ?? entity.name,
+				detail: `Table for ${entity.name}`,
+				kind: vscode.CompletionItemKind.Class,
+			})),
+			...[...(migrationSchema?.keys() ?? [])].map((tableName) => ({
+				label: tableName,
+				detail: 'Migration schema table',
+				kind: vscode.CompletionItemKind.Struct,
+			})),
+		];
+	} else if (columnContext && (aliasEntities.has(columnContext[1].toLowerCase()) || aliasMigrationTables.has(columnContext[1].toLowerCase()))) {
+		const aliasKey = columnContext[1].toLowerCase();
+		const entity = aliasEntities.get(aliasKey);
+		const migrationCols = aliasMigrationTables.get(aliasKey);
+		suggestions = [
+			...(entity?.properties.map((property) => ({
+				label: property.columnName ?? property.name,
+				detail: `${entity.name}.${property.name}: ${property.type}`,
+				kind: vscode.CompletionItemKind.Field,
+			})) ?? []),
+			...[...(migrationCols ?? [])].map((col) => ({
+				label: col,
+				detail: `Migration column (${aliasKey}.${col})`,
+				kind: vscode.CompletionItemKind.Field,
+			})),
+		];
 	} else {
 		suggestions = [
 			...sqlKeywords.map((label) => ({ label, detail: `${dialect} SQL keyword`, kind: vscode.CompletionItemKind.Keyword })),
@@ -124,6 +146,28 @@ function resolveSqlAliases(
 		}
 		const alias = match[2] && !SQL_RESERVED.has(match[2].toLowerCase()) ? match[2] : tableSimpleName;
 		aliases.set(alias.toLowerCase(), entity);
+	}
+	return aliases;
+}
+
+function resolveMigrationSqlAliases(
+	query: string,
+	migrationSchema: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+): Map<string, ReadonlySet<string>> {
+	const aliases = new Map<string, ReadonlySet<string>>();
+	if (!migrationSchema || migrationSchema.size === 0) {
+		return aliases;
+	}
+	for (const match of query.matchAll(/\b(?:FROM|JOIN)\s+([A-Za-z_$][\w$.]*)(?:\s+(?:AS\s+)?([A-Za-z_$][\w$]*))?/gi)) {
+		const tableSimpleName = match[1].toLowerCase().split('.').at(-1)!;
+		const alias = match[2];
+		if (!alias || SQL_RESERVED.has(alias.toLowerCase())) {
+			continue;
+		}
+		const cols = migrationSchema.get(tableSimpleName);
+		if (cols) {
+			aliases.set(alias.toLowerCase(), cols);
+		}
 	}
 	return aliases;
 }

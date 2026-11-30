@@ -12,7 +12,7 @@ export class SpringJpaReferenceProvider implements vscode.ReferenceProvider {
 		_context: vscode.ReferenceContext,
 		_token: vscode.CancellationToken,
 	): Promise<vscode.Location[]> {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
+		const isJava = document.languageId === 'java' || document.languageId === 'kotlin' || document.uri.path.endsWith('.java') || document.uri.path.endsWith('.kt');
 		if (!isJava) {
 			return [];
 		}

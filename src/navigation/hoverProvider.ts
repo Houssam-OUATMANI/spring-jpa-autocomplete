@@ -1,10 +1,14 @@
 import * as vscode from 'vscode';
-import { createEntityLookup, discoverEntities, extractRepositoryEntityNames, findEntityProperties, resolveEntityPropertyPathWithOwner, WorkspaceEntityIndex } from '../entityDiscovery';
+import { createEntityLookup, discoverEntities, extractRepositoryEntityNames, extractRepositoryEntityNameAt, findEntityProperties, resolveEntityPropertyPathWithOwner, WorkspaceEntityIndex } from '../entityDiscovery';
 import { isSameOrSharedModule } from '../workspace/moduleResolver';
 import { extractAllJpqlQueries } from '../jpql/jpqlParser';
 import { getJpqlDocumentation } from '../jpql/jpqlDocumentation';
-import { getMongoOperatorAt, MONGO_REPOSITORY_TYPES } from '../mongoSupport';
+import { getMongoOperatorAt, isMongoRepositoryAt, MONGO_REPOSITORY_TYPES } from '../mongoSupport';
 import { formatMongoOperatorDocumentation, getMongoOperatorDocumentation } from '../mongoQueryLanguage';
+import { parseDerivedMethodName } from '../derivedQuery/queryParser';
+import { convertDerivedQueryToJpql } from '../derivedQuery/queryToJpql';
+import { convertDerivedQueryToMongoQuery } from '../derivedQuery/queryToMongo';
+import { parseJavaParameters } from '../javaParsing';
 
 export class SpringJpaHoverProvider implements vscode.HoverProvider {
 	public async provideHover(
@@ -12,7 +16,7 @@ export class SpringJpaHoverProvider implements vscode.HoverProvider {
 		position: vscode.Position,
 		_token: vscode.CancellationToken,
 	): Promise<vscode.Hover | undefined> {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
+		const isJava = document.languageId === 'java' || document.languageId === 'kotlin' || document.uri.path.endsWith('.java') || document.uri.path.endsWith('.kt');
 		if (!isJava) {
 			return undefined;
 		}
@@ -79,6 +83,11 @@ export class SpringJpaHoverProvider implements vscode.HoverProvider {
 			}
 		}
 
+		const derivedPreview = createDerivedQueryHover(docText, offset, word, wordRange, entities);
+		if (derivedPreview) {
+			return derivedPreview;
+		}
+
 		const properties = findEntityProperties(document.getText(), entities);
 		const property = properties.find((candidate) => candidate.name.toLowerCase() === word.toLowerCase());
 		if (property) {
@@ -86,6 +95,59 @@ export class SpringJpaHoverProvider implements vscode.HoverProvider {
 		}
 		return undefined;
 	}
+}
+
+function createDerivedQueryHover(
+	docText: string,
+	offset: number,
+	word: string,
+	wordRange: vscode.Range,
+	entities: readonly import('../entityModel').EntityInfo[],
+): vscode.Hover | undefined {
+	if (!parseDerivedMethodName(word)) {
+		return undefined;
+	}
+	const repoEntityName = extractRepositoryEntityNameAt(docText, offset);
+	if (!repoEntityName) {
+		return undefined;
+	}
+	const escapedWord = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const sigRegex = new RegExp(`\\b([\\w$<>?[\\]\\s]+?)\\s+${escapedWord}\\s*\\(([\\s\\S]*?)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?;`);
+	const searchStart = Math.max(0, offset - 200);
+	const sigMatch = docText.slice(searchStart, Math.min(docText.length, offset + 400)).match(sigRegex);
+	const returnType = sigMatch?.[1]?.trim() ?? 'Object';
+	const paramsText = sigMatch?.[2] ?? '';
+	const parameters = parseJavaParameters(paramsText).map(({ name, type }) => ({ name, type }));
+	const signature = {
+		rawText: sigMatch?.[0] ?? `${word}()`,
+		returnType,
+		methodName: word,
+		entityName: repoEntityName,
+		parameters,
+		startOffset: offset,
+		endOffset: offset + word.length,
+	};
+
+	if (isMongoRepositoryAt(docText, offset)) {
+		const mongoPreview = convertDerivedQueryToMongoQuery(signature, repoEntityName, entities, docText);
+		if (mongoPreview) {
+			const opts = mongoPreview.annotationOptions.length > 0 ? ` (${mongoPreview.annotationOptions.join(', ')})` : '';
+			return new vscode.Hover(
+				new vscode.MarkdownString(`**Spring Data MongoDB Derived Query**${opts}\n\nEquivalent \`@Query\` :\n\`\`\`json\n${mongoPreview.mongoQuery}\n\`\`\``),
+				wordRange,
+			);
+		}
+		return undefined;
+	}
+
+	const jpqlPreview = convertDerivedQueryToJpql(signature, repoEntityName, entities);
+	if (!jpqlPreview) {
+		return undefined;
+	}
+	return new vscode.Hover(
+		new vscode.MarkdownString(`**Spring Data JPA Derived Query**\n\nRequête JPQL équivalente :\n\`\`\`sql\n${jpqlPreview.jpqlQuery}\n\`\`\``),
+		wordRange,
+	);
 }
 
 function findCompoundJpqlDocumentation(

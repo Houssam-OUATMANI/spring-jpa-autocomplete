@@ -245,7 +245,7 @@ export class WorkspaceEntityIndex {
 			const excluded = includeTestSources
 				? '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist}/**'
 				: '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist,src/test}/**';
-			const files = await vscode.workspace.findFiles('**/*.java', excluded);
+			const files = await vscode.workspace.findFiles('**/*.{java,kt}', excluded);
 			const folderFiles = files.filter((f) => {
 				const np = normalizePath(f).toLowerCase();
 				return np.startsWith(folderPath + '/') || np === folderPath;
@@ -291,7 +291,10 @@ export class WorkspaceEntityIndex {
 			const excluded = includeTestSources
 				? '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist}/**'
 				: '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist,src/test}/**';
-			const candidates = await vscode.workspace.findFiles(`**/${entityName}.java`, excluded, 10);
+			let candidates = await vscode.workspace.findFiles(`**/${entityName}.java`, excluded, 10);
+			if (candidates.length === 0) {
+				candidates = await vscode.workspace.findFiles(`**/${entityName}.kt`, excluded, 10);
+			}
 			if (candidates.length === 0) {
 				return undefined;
 			}
@@ -442,8 +445,11 @@ export class WorkspaceEntityIndex {
 	}
 
 	public updateDocument(document: vscode.TextDocument, persist = false): EntityInfo | undefined {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
-		if (!isJava || isExcludedJavaUri(document.uri, this.includeTestSources())) {
+		const isJvmSource = document.languageId === 'java'
+			|| document.languageId === 'kotlin'
+			|| document.uri.path.endsWith('.java')
+			|| document.uri.path.endsWith('.kt');
+		if (!isJvmSource || isExcludedJavaUri(document.uri, this.includeTestSources())) {
 			this.lastUpdateStructuralChange = false;
 			return undefined;
 		}
@@ -490,8 +496,11 @@ export class WorkspaceEntityIndex {
 	}
 
 	public async updateDocumentAsync(document: vscode.TextDocument, persist = false): Promise<boolean> {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
-		if (!isJava || isExcludedJavaUri(document.uri, this.includeTestSources())) {
+		const isJvmSource = document.languageId === 'java'
+			|| document.languageId === 'kotlin'
+			|| document.uri.path.endsWith('.java')
+			|| document.uri.path.endsWith('.kt');
+		if (!isJvmSource || isExcludedJavaUri(document.uri, this.includeTestSources())) {
 			return false;
 		}
 		const uriKey = document.uri.toString();
@@ -698,7 +707,7 @@ export class WorkspaceEntityIndex {
 	public async getCandidateDocuments(): Promise<vscode.TextDocument[]> {
 		const openDocsByUri = new Map<string, vscode.TextDocument>();
 		for (const doc of vscode.workspace.textDocuments) {
-			if (doc.languageId === 'java' || doc.uri.path.endsWith('.java')) {
+			if (doc.languageId === 'java' || doc.languageId === 'kotlin' || doc.uri.path.endsWith('.java') || doc.uri.path.endsWith('.kt')) {
 				openDocsByUri.set(doc.uri.toString(), doc);
 			}
 		}
@@ -736,7 +745,7 @@ export class WorkspaceEntityIndex {
 			const excluded = includeTestSources
 				? '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist}/**'
 				: '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist,src/test}/**';
-			const files = await vscode.workspace.findFiles('**/*.java', excluded);
+			const files = await vscode.workspace.findFiles('**/*.{java,kt}', excluded);
 			const cachedData = await this.loadCachedData();
 			const cachedFiles = cachedData?.files;
 

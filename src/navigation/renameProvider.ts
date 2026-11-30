@@ -33,7 +33,7 @@ export class SpringJpaRenameProvider implements vscode.RenameProvider {
 		newName: string,
 		_token: vscode.CancellationToken,
 	): Promise<vscode.WorkspaceEdit | undefined> {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
+		const isJava = document.languageId === 'java' || document.languageId === 'kotlin' || document.uri.path.endsWith('.java') || document.uri.path.endsWith('.kt');
 		if (!isJava) {
 			return undefined;
 		}

@@ -9,6 +9,7 @@ import {
 import { validateDerivedMethodSignature, MethodSignatureInfo } from '../derivedQuery/queryValidator';
 import { extractAllJpqlQueries } from '../jpql/jpqlParser';
 import { validateJpql } from '../jpql/jpqlValidator';
+import { loadMigrationSchema } from '../jpql/migrationSchema';
 import { maskJavaSource, parseJavaParameters } from '../javaParsing';
 import { validateJpaEntities } from '../entityValidator';
 import { validateEntityGraphs } from '../entityGraph/entityGraphSupport';
@@ -21,7 +22,10 @@ export function shouldDisplayDiagnostic(mode: DiagnosticDisplayMode, severity: '
 }
 
 export function isJavaDocument(document: vscode.TextDocument): boolean {
-	return document.languageId === 'java' || document.uri.path.endsWith('.java');
+	return document.languageId === 'java'
+		|| document.languageId === 'kotlin'
+		|| document.uri.path.endsWith('.java')
+		|| document.uri.path.endsWith('.kt');
 }
 
 export function hasJpaDiagnosticTargets(text: string): boolean {
@@ -164,6 +168,9 @@ export function createDiagnosticsController(
 		if (hasJpqlQueries) {
 			const jpaEntities = entities.filter((entity) => !entity.isMongoDocument);
 			const jpqlQueries = extractAllJpqlQueries(docText, jpaEntities, document.uri);
+			if (jpqlQueries.some((q) => q.isNative)) {
+				await loadMigrationSchema(document.uri);
+			}
 			const mongoRanges = hasMongoRepository ? getMongoRepositoryRanges(docText) : [];
 			for (const q of jpqlQueries) {
 				if (mongoRanges.some((r) => q.queryStartOffset >= r.start && q.queryStartOffset <= r.end)) {

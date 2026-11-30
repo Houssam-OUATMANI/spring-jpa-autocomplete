@@ -11,7 +11,7 @@ export class SpringJpaDefinitionProvider implements vscode.DefinitionProvider {
 		position: vscode.Position,
 		token: vscode.CancellationToken,
 	): Promise<vscode.Definition | undefined> {
-		const isJava = document.languageId === 'java' || document.uri.path.endsWith('.java');
+		const isJava = document.languageId === 'java' || document.languageId === 'kotlin' || document.uri.path.endsWith('.java') || document.uri.path.endsWith('.kt');
 		if (!isJava) {
 			return undefined;
 		}

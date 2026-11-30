@@ -6,6 +6,7 @@ import { SpringJpaCodeLensProvider } from './navigation/codeLensProvider';
 import { SpringJpaCodeActionProvider } from './actions/codeActionProvider';
 import { generateRepositoryMethod, RepositoryMethodKind, RepositoryQueryOperator } from './repositoryGenerator';
 import { clearDialectCache, resolveSqlDialect, SQL_DIALECT_OPTIONS, setDocumentSqlDialect, SqlDialectSetting } from './jpql/sqlDialect';
+import { clearMigrationSchemaCache } from './jpql/migrationSchema';
 import { clearModuleCache, discoverWorkspaceModules, normalizePath } from './workspace/moduleResolver';
 import { SpringJpaReferenceProvider } from './navigation/referenceProvider';
 import { SpringJpaRenameProvider } from './navigation/renameProvider';
@@ -220,8 +221,8 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 	context.subscriptions.push(generateMethod);
 
-	// Incremental file watcher for Java files
-	const watcher = vscode.workspace.createFileSystemWatcher('**/*.java');
+	// Incremental file watcher for Java and Kotlin files
+	const watcher = vscode.workspace.createFileSystemWatcher('**/*.{java,kt}');
 	const indexWatchedDocument = async (uri: vscode.Uri) => {
 		if (isExcludedJavaUri(uri, vscode.workspace.getConfiguration('springJpa').get<boolean>('includeTestSources', true))) {
 			return;
@@ -293,6 +294,17 @@ export function activate(context: vscode.ExtensionContext) {
 	configWatcher.onDidDelete(handleConfigChange);
 	context.subscriptions.push(configWatcher);
 
+	// Watch Flyway / Liquibase migration scripts for SQL schema changes
+	const migrationWatcher = vscode.workspace.createFileSystemWatcher('**/{db/migration,db/changelog}/**/*.{sql,xml}');
+	const handleMigrationChange = () => {
+		clearMigrationSchemaCache();
+		diagnosticsController.scheduleWorkspaceJavaDiagnostics();
+	};
+	migrationWatcher.onDidChange(handleMigrationChange);
+	migrationWatcher.onDidCreate(handleMigrationChange);
+	migrationWatcher.onDidDelete(handleMigrationChange);
+	context.subscriptions.push(migrationWatcher);
+
 	// Dynamic workspace folder addition and removal listener
 	if (typeof vscode.workspace.onDidChangeWorkspaceFolders === 'function') {
 		context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders((event) => {
@@ -315,30 +327,31 @@ export function activate(context: vscode.ExtensionContext) {
 	}
 
 	// Language feature providers
+	const jvmSelector: vscode.DocumentSelector = [{ language: 'java', scheme: 'file' }, { language: 'kotlin', scheme: 'file' }];
 	context.subscriptions.push(registerSpringJpaCompletionProvider(entityIndex));
 	context.subscriptions.push(vscode.languages.registerDefinitionProvider(
-		{ language: 'java', scheme: 'file' },
+		jvmSelector,
 		new SpringJpaDefinitionProvider(),
 	));
 	context.subscriptions.push(vscode.languages.registerHoverProvider(
-		{ language: 'java', scheme: 'file' },
+		jvmSelector,
 		new SpringJpaHoverProvider(),
 	));
 	context.subscriptions.push(vscode.languages.registerCodeLensProvider(
-		{ language: 'java', scheme: 'file' },
+		jvmSelector,
 		new SpringJpaCodeLensProvider(),
 	));
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider(
-		{ language: 'java', scheme: 'file' },
+		jvmSelector,
 		new SpringJpaCodeActionProvider(),
 		{ providedCodeActionKinds: SpringJpaCodeActionProvider.providedCodeActionKinds },
 	));
 	context.subscriptions.push(vscode.languages.registerReferenceProvider(
-		{ language: 'java', scheme: 'file' },
+		jvmSelector,
 		new SpringJpaReferenceProvider(),
 	));
 	context.subscriptions.push(vscode.languages.registerRenameProvider(
-		{ language: 'java', scheme: 'file' },
+		jvmSelector,
 		new SpringJpaRenameProvider(),
 	));
 

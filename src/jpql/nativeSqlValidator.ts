@@ -1,6 +1,7 @@
 import { EntityInfo } from '../entityModel';
 import { createEntityLookup, resolveEntityHierarchy } from '../entityDiscovery';
 import { findClosestProperty } from '../propertySuggestions';
+import { getCachedMigrationSchema } from './migrationSchema';
 
 export interface NativeSqlColumnDiagnostic {
 	readonly message: string;
@@ -27,8 +28,10 @@ export function validateNativeSqlColumns(
 	repositoryPackage?: string,
 	repositoryImports: readonly string[] = [],
 	contextUri?: Parameters<typeof createEntityLookup>[3],
+	migrationSchema?: ReadonlyMap<string, ReadonlySet<string>>,
 ): readonly NativeSqlColumnDiagnostic[] {
-	if (knownEntities.length === 0 || sourceOffsets.length === 0) {
+	const effectiveSchema = migrationSchema ?? getCachedMigrationSchema(contextUri);
+	if ((knownEntities.length === 0 && (!effectiveSchema || effectiveSchema.size === 0)) || sourceOffsets.length === 0) {
 		return [];
 	}
 
@@ -40,8 +43,8 @@ export function validateNativeSqlColumns(
 		contextUri,
 	);
 
-	// Map SQL table aliases (FROM/JOIN table [AS] alias) to known JPA entities
-	const aliasToEntity = new Map<string, EntityInfo>();
+	// Map SQL table aliases (FROM/JOIN table [AS] alias) to known JPA entities and/or migration tables
+	const aliasToTarget = new Map<string, { tableName: string; entity?: EntityInfo; migrationCols?: ReadonlySet<string> }>();
 	for (const match of queryContent.matchAll(/\b(?:FROM|JOIN)\s+([A-Za-z_$][\w$.]*)(?:\s+(?:AS\s+)?([A-Za-z_$][\w$]*))?/gi)) {
 		const rawTable = match[1].toLowerCase();
 		const simpleTable = rawTable.split('.').at(-1)!;
@@ -54,12 +57,17 @@ export function validateNativeSqlColumns(
 			candidate.name,
 			candidate.entityName,
 		].some((name) => name?.toLowerCase() === simpleTable));
-		if (entity) {
-			aliasToEntity.set(alias.toLowerCase(), resolveEntityHierarchy(entity, entityLookup));
+		const migrationCols = effectiveSchema?.get(simpleTable);
+		if (entity || migrationCols) {
+			aliasToTarget.set(alias.toLowerCase(), {
+				tableName: entity?.tableName ?? entity?.name ?? simpleTable,
+				entity: entity ? resolveEntityHierarchy(entity, entityLookup) : undefined,
+				migrationCols,
+			});
 		}
 	}
 
-	if (aliasToEntity.size === 0) {
+	if (aliasToTarget.size === 0) {
 		return [];
 	}
 
@@ -70,37 +78,45 @@ export function validateNativeSqlColumns(
 	for (const match of masked.matchAll(/\b([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\b/g)) {
 		const alias = match[1].toLowerCase();
 		const column = match[2];
-		const entity = aliasToEntity.get(alias);
-		if (!entity) {
+		const target = aliasToTarget.get(alias);
+		if (!target) {
 			continue;
 		}
 
 		const validColumns = new Set<string>();
 		const displaySuggestions: string[] = [];
-		for (const prop of entity.properties) {
-			const explicitCol = prop.columnName;
-			if (explicitCol) {
-				validColumns.add(explicitCol.toLowerCase());
-				displaySuggestions.push(explicitCol);
+		if (target.entity) {
+			for (const prop of target.entity.properties) {
+				const explicitCol = prop.columnName;
+				if (explicitCol) {
+					validColumns.add(explicitCol.toLowerCase());
+					displaySuggestions.push(explicitCol);
+				}
+				validColumns.add(prop.name.toLowerCase());
+				const snake = toSnakeCase(prop.name);
+				validColumns.add(snake);
+				if (!explicitCol) {
+					displaySuggestions.push(snake);
+				}
+				if (prop.relation) {
+					validColumns.add(`${snake}_id`);
+					validColumns.add(`${prop.name.toLowerCase()}id`);
+				}
 			}
-			validColumns.add(prop.name.toLowerCase());
-			const snake = toSnakeCase(prop.name);
-			validColumns.add(snake);
-			if (!explicitCol) {
-				displaySuggestions.push(snake);
-			}
-			if (prop.relation) {
-				validColumns.add(`${snake}_id`);
-				validColumns.add(`${prop.name.toLowerCase()}id`);
+		}
+		if (target.migrationCols) {
+			for (const col of target.migrationCols) {
+				validColumns.add(col.toLowerCase());
+				displaySuggestions.push(col);
 			}
 		}
 
 		if (!validColumns.has(column.toLowerCase())) {
 			const colStart = (match.index ?? 0) + match[1].length + 1;
 			const colEnd = colStart + column.length;
-			const suggestion = findClosestProperty(column, displaySuggestions);
+			const suggestion = findClosestProperty(column, [...new Set(displaySuggestions)]);
 			diagnostics.push({
-				message: `Unknown column '${column}' for table '${entity.tableName ?? entity.name}'.${suggestion ? ` Did you mean '${suggestion}'?` : ''}`,
+				message: `Unknown column '${column}' for table '${target.tableName}'.${suggestion ? ` Did you mean '${suggestion}'?` : ''}`,
 				severity: 'warning',
 				startOffset: sourceOffsetAt(colStart),
 				endOffset: sourceOffsetAt(colEnd - 1) + 1,

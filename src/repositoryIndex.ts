@@ -20,7 +20,7 @@ export function extractRepositoryInfos<TUri>(text: string, uri: TUri): Repositor
 	}
 	const repos: RepositoryInfo<TUri>[] = [];
 	const masked = maskJavaSource(text);
-	const repoRegex = /\binterface\s+([A-Za-z_$]\w*)\s*(?:<[^>]*>)?\s*extends\s+([^{]+)\{/g;
+	const repoRegex = /\binterface\s+([A-Za-z_$]\w*)\s*(?:<[^>]*>)?\s*(?:extends|:)\s*([^{]+)\{/g;
 	let match: RegExpExecArray | null;
 	while ((match = repoRegex.exec(masked)) !== null) {
 		const repoName = match[1];
