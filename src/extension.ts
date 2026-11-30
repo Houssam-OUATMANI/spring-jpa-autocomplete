@@ -105,10 +105,11 @@ export function activate(context: vscode.ExtensionContext) {
 
 	const generateMethod = vscode.commands.registerCommand('springJpa.generateRepositoryMethod', async () => {
 		const editor = vscode.window.activeTextEditor;
-		if (!editor || editor.document.languageId !== 'java') {
-			vscode.window.showWarningMessage('Open a Java repository to generate a method.');
+		if (!editor || !isJavaDocument(editor.document)) {
+			vscode.window.showWarningMessage('Open a Java or Kotlin repository to generate a method.');
 			return;
 		}
+		const isKotlin = editor.document.languageId === 'kotlin' || editor.document.uri.path.endsWith('.kt');
 		const repositoryMatch = editor.document.getText().match(/\b(?:JpaRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository)\s*<\s*([A-Z]\w*)/);
 		if (!repositoryMatch) {
 			vscode.window.showWarningMessage('The active Java file is not a supported Spring Data repository.');
@@ -176,6 +177,7 @@ export function activate(context: vscode.ExtensionContext) {
 			kind: kind.label as RepositoryMethodKind,
 			operator: operator.label as RepositoryQueryOperator,
 			returnType,
+			language: isKotlin ? 'kotlin' : 'java',
 		});
 		const closeBrace = editor.document.getText().lastIndexOf('}');
 		if (closeBrace < 0) {
@@ -209,13 +211,13 @@ export function activate(context: vscode.ExtensionContext) {
 			imports.add('org.springframework.data.domain.Pageable');
 		}
 		const missingImports = [...imports].filter((importName) =>
-			!new RegExp(`\\bimport\\s+${importName.replaceAll('.', '\\.')}\\s*;`).test(editor.document.getText()),
+			!new RegExp(`\\bimport\\s+${importName.replaceAll('.', '\\.')}\\b`).test(editor.document.getText()),
 		);
 		if (missingImports.length > 0) {
-			const importOffset = editor.document.getText().startsWith('package ')
-				? editor.document.getText().indexOf(';') + 1
-				: 0;
-			edit.insert(editor.document.uri, editor.document.positionAt(importOffset), `\n\n${missingImports.map((importName) => `import ${importName};`).join('\n')}`);
+			const pkgMatch = editor.document.getText().match(/^\s*package\s+[\w.]+\s*;?/m);
+			const importOffset = pkgMatch ? (pkgMatch.index ?? 0) + pkgMatch[0].length : 0;
+			const semi = isKotlin ? '' : ';';
+			edit.insert(editor.document.uri, editor.document.positionAt(importOffset), `\n\n${missingImports.map((importName) => `import ${importName}${semi}`).join('\n')}`);
 		}
 		await vscode.workspace.applyEdit(edit);
 	});

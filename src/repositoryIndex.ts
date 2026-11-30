@@ -7,8 +7,8 @@ export interface RepositoryInfo<TUri = vscode.Uri> {
 	readonly managedEntityNames: readonly string[];
 }
 
-const REPOSITORY_ENTITY = /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor|Repository|RevisionRepository)\s*<\s*([A-Z]\w*)/g;
-const REPO_FILE_PATTERN = /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|Repository|RevisionRepository)\b|@(Query|NativeQuery|Aggregation)\b/;
+const REPOSITORY_ENTITY = /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CoroutineCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor|Repository|RevisionRepository)\s*<\s*([A-Z]\w*)/g;
+const REPO_FILE_PATTERN = /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CoroutineCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|Repository|RevisionRepository)\b|@(Query|NativeQuery|Aggregation)\b/;
 
 export function extractRepositoryEntityNames(text: string): string[] {
 	return [...text.matchAll(REPOSITORY_ENTITY)].map((match) => match[1]);

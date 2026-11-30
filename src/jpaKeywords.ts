@@ -281,9 +281,9 @@ export function isRepositoryMethodContext(sourcePrefix: string): boolean {
 	}
 
 	const maskedPrefix = maskJavaSource(sourcePrefix);
-	const repositoryTypes = '(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)';
+	const repositoryTypes = '(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CoroutineCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)';
 	const declarations = [...maskedPrefix.matchAll(new RegExp(
-		`\\b(?:interface|class)\\s+(?:\\w*Repository\\b[^{}]*|[\\w$]+\\s*(?:<[^{}]*>\\s*)?(?:extends|implements)\\s+[^{}]*\\b${repositoryTypes}\\s*<[^{}]*>[^{}]*)\\{`,
+		`\\b(?:interface|class)\\s+(?:\\w*Repository\\b[^{}]*|[\\w$]+\\s*(?:<[^{}]*>\\s*)?(?:extends|implements|:)\\s+[^{}]*\\b${repositoryTypes}\\s*<[^{}]*>[^{}]*)\\{`,
 		'g',
 	))];
 	const declaration = declarations.at(-1);

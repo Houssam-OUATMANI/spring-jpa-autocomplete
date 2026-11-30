@@ -11,6 +11,7 @@ import { extractAllJpqlQueries } from '../jpql/jpqlParser';
 import { validateJpql } from '../jpql/jpqlValidator';
 import { loadMigrationSchema } from '../jpql/migrationSchema';
 import { maskJavaSource, parseJavaParameters } from '../javaParsing';
+import { parseKotlinParameters } from '../kotlin/kotlinParser';
 import { validateJpaEntities } from '../entityValidator';
 import { validateEntityGraphs } from '../entityGraph/entityGraphSupport';
 import { getMongoRepositoryRanges, validateMongoQueries, validateMongoTemplateQueries } from '../mongoSupport';
@@ -72,10 +73,10 @@ export function createDiagnosticsController(
 		const jpqlMode = vscode.workspace.getConfiguration('springJpa').get<DiagnosticDisplayMode>('diagnostics.jpql', 'all');
 		const mongoMode = vscode.workspace.getConfiguration('springJpa').get<DiagnosticDisplayMode>('diagnostics.mongoQueries', 'all');
 		const hasMongoRepository = /\b(?:MongoRepository|ReactiveMongoRepository)\s*</.test(docText);
-		const hasJpaRepository = /\b(?:JpaRepository|CrudRepository|ReactiveCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)\s*</.test(docText);
+		const hasJpaRepository = /\b(?:JpaRepository|CrudRepository|ReactiveCrudRepository|CoroutineCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)\s*</.test(docText);
 
 		const isRepo = derivedMode !== 'off'
-			&& /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|CrudRepository|ReactiveCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)\s*<\s*[A-Z]\w*/.test(docText);
+			&& /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|CrudRepository|ReactiveCrudRepository|CoroutineCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)\s*<\s*[A-Z]\w*/.test(docText);
 		const hasJpqlQueries = jpqlMode !== 'off'
 			&& /@(Query|NativeQuery)\s*\(/.test(docText)
 			&& (!hasMongoRepository || hasJpaRepository);
@@ -91,8 +92,11 @@ export function createDiagnosticsController(
 		const entities = await discoverEntities(document);
 
 		if (isRepo) {
+			const isKotlin = document.languageId === 'kotlin' || document.uri.path.endsWith('.kt');
 			const maskedDocText = maskJavaSource(docText);
-			const methodRegex = /\b([\w$<>?[\]\s]+?)\s+((?:find|read|get|query|search|stream|count|exists|delete|remove)\w*By[A-Za-z0-9_]+)\s*\(([\s\S]*?)\)\s*(?:throws\s+[\w$.,\s]+)?;/g;
+			const methodRegex = isKotlin
+				? /\b(?:suspend\s+)?fun\s+((?:find|read|get|query|search|stream|count|exists|delete|remove)\w*By[A-Za-z0-9_]+)\s*\(([\s\S]*?)\)(?:\s*:\s*([^\n{=;]+))?/g
+				: /\b([\w$<>?[\]\s]+?)\s+((?:find|read|get|query|search|stream|count|exists|delete|remove)\w*By[A-Za-z0-9_]+)\s*\(([\s\S]*?)\)\s*(?:throws\s+[\w$.,\s]+)?;/g;
 			let methodMatch: RegExpExecArray | null;
 			const knownEntityNames = entities
 				.filter((entity) => entity.isEntity || entity.isMongoDocument)
@@ -112,9 +116,9 @@ export function createDiagnosticsController(
 				}
 
 				const fullText = methodMatch[0];
-				const returnType = methodMatch[1].trim();
-				const methodName = methodMatch[2];
-				const paramsText = methodMatch[3];
+				const returnType = isKotlin ? (methodMatch[3]?.trim() ?? 'Unit') : methodMatch[1].trim();
+				const methodName = isKotlin ? methodMatch[1] : methodMatch[2];
+				const paramsText = isKotlin ? methodMatch[2] : methodMatch[3];
 				const endOffset = methodMatch.index + fullText.length;
 				const repositoryEntityName = extractRepositoryEntityNameAt(docText, startOffset);
 
@@ -123,7 +127,8 @@ export function createDiagnosticsController(
 					properties = findEntityProperties(docText, entities, repositoryEntityName, document.uri);
 					propertiesByEntity.set(repositoryEntityName, properties);
 				}
-				const parameters = parseJavaParameters(paramsText).map(({ name, type }) => ({ name, type }));
+				const parameters = (isKotlin ? parseKotlinParameters(paramsText) : parseJavaParameters(paramsText))
+					.map(({ name, type }) => ({ name, type }));
 				const sig: MethodSignatureInfo = {
 					rawText: fullText,
 					returnType,

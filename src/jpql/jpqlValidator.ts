@@ -333,6 +333,7 @@ function areJpqlParameterTypesCompatible(propertyType: string, parameterType: st
 function normalizeJavaType(type: string): string {
 	return type
 		.replace(/^\?\s*(?:extends|super)\s+/, '')
+		.replace(/\?/g, '')
 		.replace(/\s+/g, '')
 		.replace(/\b(?:java\.lang|java\.util|java\.util\.stream|org\.springframework\.data\.domain)\./g, '');
 }
@@ -357,7 +358,7 @@ function validateReturnType(
 	const returnType = normalizeJavaType(queryInfo.methodSignature.returnType);
 	const selectedEntity = queryInfo.dtoProjectionType ? undefined : entityMap.get(selectedType.toLowerCase());
 	const expectedType = normalizeJavaType(selectedEntity?.name ?? selectedType).split('.').pop();
-	const containerType = returnType.match(/^(?:List|Set|Collection|Iterable|Stream|Page|Slice|Window|Optional|Mono|Flux)<(.+)>$/)?.[1];
+	const containerType = returnType.match(/^(?:List|Set|Collection|Iterable|Stream|Page|Slice|Window|Optional|Mono|Flux|Flow)<(.+)>$/)?.[1];
 	const actualType = normalizeJavaType(containerType ?? returnType).split('.').pop();
 	if (actualType === expectedType) {
 		return;

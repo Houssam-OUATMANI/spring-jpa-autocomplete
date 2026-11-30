@@ -1,4 +1,47 @@
 import { EntityInfo, EntityProperty, JpaRelation, ProjectionTypeInfo } from '../entityModel';
+import { splitTopLevelParameters } from '../javaParsing';
+
+export interface ParsedKotlinParameter {
+	readonly name: string;
+	readonly type: string;
+	readonly isParamAnnotated: boolean;
+	readonly paramName?: string;
+	readonly nameOffset: number;
+	readonly typeStartOffset: number;
+}
+
+export function parseKotlinParameters(paramsText: string): ParsedKotlinParameter[] {
+	const results: ParsedKotlinParameter[] = [];
+	for (const { text: segment, startOffset: segmentOffset } of splitTopLevelParameters(paramsText)) {
+		if (!segment) {
+			continue;
+		}
+		const cleanSegment = segment.replace(/\s*=\s*[\s\S]*$/, '').trim();
+		const paramMatch = cleanSegment.match(/@Param\s*\(\s*["']([^"']+)["']\s*\)/);
+		const isParamAnnotated = /@(?:[\w$]+\.)*Param\b/.test(cleanSegment);
+		const withoutAnnotations = cleanSegment.replace(/@[\w$.]+(?:\s*\([^)]*\))?\s*/g, '').replace(/\b(?:vararg|noinline|crossinline)\s+/g, '').trim();
+		const colonIndex = withoutAnnotations.indexOf(':');
+		if (colonIndex < 0) {
+			continue;
+		}
+		const name = withoutAnnotations.slice(0, colonIndex).trim();
+		const type = withoutAnnotations.slice(colonIndex + 1).trim();
+		if (!name || !type) {
+			continue;
+		}
+		const nameOffset = segmentOffset + Math.max(0, segment.indexOf(name));
+		const typeStartOffset = segmentOffset + Math.max(0, segment.indexOf(type));
+		results.push({
+			name,
+			type,
+			isParamAnnotated,
+			paramName: paramMatch?.[1],
+			nameOffset,
+			typeStartOffset,
+		});
+	}
+	return results;
+}
 
 const KOTLIN_PACKAGE = /^\s*package\s+([\w.]+)/m;
 const KOTLIN_ENTITY_ANNOTATION = /@(?:[\w$]+\.)*(?:Entity|MappedSuperclass|Embeddable|Document|Table|Id|EmbeddedId)\b/;

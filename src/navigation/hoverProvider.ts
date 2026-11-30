@@ -9,6 +9,7 @@ import { parseDerivedMethodName } from '../derivedQuery/queryParser';
 import { convertDerivedQueryToJpql } from '../derivedQuery/queryToJpql';
 import { convertDerivedQueryToMongoQuery } from '../derivedQuery/queryToMongo';
 import { parseJavaParameters } from '../javaParsing';
+import { parseKotlinParameters } from '../kotlin/kotlinParser';
 
 export class SpringJpaHoverProvider implements vscode.HoverProvider {
 	public async provideHover(
@@ -112,12 +113,15 @@ function createDerivedQueryHover(
 		return undefined;
 	}
 	const escapedWord = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const sigRegex = new RegExp(`\\b([\\w$<>?[\\]\\s]+?)\\s+${escapedWord}\\s*\\(([\\s\\S]*?)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?;`);
-	const searchStart = Math.max(0, offset - 200);
-	const sigMatch = docText.slice(searchStart, Math.min(docText.length, offset + 400)).match(sigRegex);
-	const returnType = sigMatch?.[1]?.trim() ?? 'Object';
-	const paramsText = sigMatch?.[2] ?? '';
-	const parameters = parseJavaParameters(paramsText).map(({ name, type }) => ({ name, type }));
+	const searchWindow = docText.slice(Math.max(0, offset - 200), Math.min(docText.length, offset + 400));
+	const javaSigRegex = new RegExp(`\\b([\\w$<>?[\\]\\s]+?)\\s+${escapedWord}\\s*\\(([\\s\\S]*?)\\)\\s*(?:throws\\s+[\\w$.,\\s]+)?;`);
+	const kotlinSigRegex = new RegExp(`\\b(?:suspend\\s+)?fun\\s+${escapedWord}\\s*\\(([\\s\\S]*?)\\)(?:\\s*:\\s*([^\\n{=;]+))?`);
+	const javaMatch = searchWindow.match(javaSigRegex);
+	const kotlinMatch = !javaMatch ? searchWindow.match(kotlinSigRegex) : null;
+	const sigMatch = javaMatch ?? kotlinMatch;
+	const returnType = kotlinMatch ? (kotlinMatch[2]?.trim() ?? 'Unit') : (javaMatch?.[1]?.trim() ?? 'Object');
+	const paramsText = kotlinMatch ? kotlinMatch[1] : (javaMatch?.[2] ?? '');
+	const parameters = (kotlinMatch ? parseKotlinParameters(paramsText) : parseJavaParameters(paramsText)).map(({ name, type }) => ({ name, type }));
 	const signature = {
 		rawText: sigMatch?.[0] ?? `${word}()`,
 		returnType,

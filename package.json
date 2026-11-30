@@ -3,7 +3,7 @@
 	"displayName": "Spring Data JPA & MongoDB Tools",
 	"publisher": "houssam-ouatmani",
 	"description": "Spring Data JPA and MongoDB autocomplete, query validation, navigation, and diagnostics for Java repositories.",
-	"version": "2.2.0",
+	"version": "3.0.0",
 	"icon": "thumbnail.png",
 	"galleryBanner": {
 		"color": "#0b1f3a",
@@ -25,6 +25,7 @@
 		"jpa",
 		"hibernate",
 		"java",
+		"kotlin",
 		"repository",
 		"autocomplete",
 		"derived query",
@@ -76,7 +77,8 @@
 				"scopeName": "source.jpql.embedded.java",
 				"path": "./syntaxes/jpql-embedded.json",
 				"injectTo": [
-					"source.java"
+					"source.java",
+					"source.kotlin"
 				],
 				"embeddedLanguages": {
 					"meta.embedded.jpql": "jpql",

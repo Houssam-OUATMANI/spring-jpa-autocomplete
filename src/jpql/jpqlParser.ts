@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { EntityInfo } from '../entityModel';
 import { createEntityLookup, referencedEntityNames, resolveEntityPropertyPath } from '../entityDiscovery';
 import { decodeJavaString, maskJavaSource, parseJavaParameters, splitTopLevelParameters } from '../javaParsing';
+import { parseKotlinParameters } from '../kotlin/kotlinParser';
 
 export interface JpqlJoinInfo {
 	readonly isFetch: boolean;
@@ -76,15 +77,39 @@ export function extractAllJpqlQueries(documentText: string, knownEntities: reado
 			continue;
 		}
 		const fullMatch = documentText.slice(match.index, methodEnd);
-		const signatureMatch = maskedText.slice(argsEnd + 1, methodEnd).match(/(?:@\w+(?:\([^)]*\))?\s*)*([\w$<>?.[\]\s]+?)\s+([A-Za-z_$]\w*)\s*\(([\s\S]*?)\)\s*(?:throws\s+[\w$.,\s]+)?;/);
-		if (!signatureMatch) {
-			queryAnnotationRegex.lastIndex = argsEnd + 1;
-			continue;
+		const afterArgsMasked = maskedText.slice(argsEnd + 1, methodEnd);
+		const javaSignatureMatch = afterArgsMasked.match(/(?:@\w+(?:\([^)]*\))?\s*)*([\w$<>?.[\]\s]+?)\s+([A-Za-z_$]\w*)\s*\(([\s\S]*?)\)\s*(?:throws\s+[\w$.,\s]+)?;/);
+		let isKotlinSig = false;
+		let returnType = '';
+		let methodName = '';
+		let paramsStart = 0;
+		let rawParamsLength = 0;
+
+		if (javaSignatureMatch) {
+			returnType = javaSignatureMatch[1].trim();
+			methodName = javaSignatureMatch[2];
+			rawParamsLength = javaSignatureMatch[3].length;
+			paramsStart = argsEnd + 1 + (javaSignatureMatch.index ?? 0) + javaSignatureMatch[0].indexOf(javaSignatureMatch[3]);
+		} else {
+			const kotlinHeaderMatch = afterArgsMasked.match(/(?:@\w+(?:\([^)]*\))?\s*)*(?:suspend\s+)?fun\s+([A-Za-z_$]\w*)\s*\(/);
+			if (!kotlinHeaderMatch || kotlinHeaderMatch.index === undefined) {
+				queryAnnotationRegex.lastIndex = argsEnd + 1;
+				continue;
+			}
+			const openParen = kotlinHeaderMatch.index + kotlinHeaderMatch[0].length - 1;
+			const closeParen = findClosingParenthesis(afterArgsMasked, openParen);
+			if (closeParen < 0) {
+				queryAnnotationRegex.lastIndex = argsEnd + 1;
+				continue;
+			}
+			isKotlinSig = true;
+			methodName = kotlinHeaderMatch[1];
+			paramsStart = argsEnd + 1 + openParen + 1;
+			rawParamsLength = closeParen - (openParen + 1);
+			const retMatch = afterArgsMasked.slice(closeParen + 1).match(/^\s*:\s*([^\n{=;]+)/);
+			returnType = retMatch?.[1]?.trim() ?? 'Unit';
 		}
-		const returnType = signatureMatch[1].trim();
-		const methodName = signatureMatch[2];
-		const paramsStart = argsEnd + 1 + (signatureMatch.index ?? 0) + signatureMatch[0].indexOf(signatureMatch[3]);
-		const paramsText = documentText.slice(paramsStart, paramsStart + signatureMatch[3].length);
+		const paramsText = documentText.slice(paramsStart, paramsStart + rawParamsLength);
 
 		const isNative = match[1] === 'NativeQuery' || /\bnativeQuery\s*=\s*true\b/.test(annotationArgs);
 
@@ -110,7 +135,7 @@ export function extractAllJpqlQueries(documentText: string, knownEntities: reado
 			startOffset: match.index,
 			endOffset: match.index + fullMatch.length,
 			isModifying,
-			parameters: parseMethodParametersWithOffsets(paramsText, methodParamsOffset),
+			parameters: parseMethodParametersWithOffsets(paramsText, methodParamsOffset, isKotlinSig),
 		};
 
 		// Parse JPQL structure
@@ -228,8 +253,21 @@ function findClosingParenthesis(text: string, openingOffset: number): number {
 
 function findMethodEnd(text: string, startOffset: number): number {
 	const methodText = text.slice(startOffset);
-	const methodMatch = methodText.match(/^(?:\s*@\w+(?:\([^)]*\))?\s*)*[\w$<>?.[\]\s]+?\s+[A-Za-z_$]\w*\s*\(([\s\S]*?)\)\s*(?:throws\s+[\w$.,\s]+)?;/);
-	return methodMatch ? startOffset + methodMatch[0].length : -1;
+	const javaMatch = methodText.match(/^(?:\s*@\w+(?:\([^)]*\))?\s*)*[\w$<>?.[\]\s]+?\s+[A-Za-z_$]\w*\s*\(([\s\S]*?)\)\s*(?:throws\s+[\w$.,\s]+)?;/);
+	if (javaMatch) {
+		return startOffset + javaMatch[0].length;
+	}
+	const kotlinHeader = methodText.match(/^(?:\s*@\w+(?:\([^)]*\))?\s*)*\s*(?:suspend\s+)?fun\s+[A-Za-z_$]\w*\s*\(/);
+	if (!kotlinHeader) {
+		return -1;
+	}
+	const openParen = startOffset + kotlinHeader[0].length - 1;
+	const closeParen = findClosingParenthesis(text, openParen);
+	if (closeParen < 0) {
+		return -1;
+	}
+	const retMatch = text.slice(closeParen + 1).match(/^\s*:\s*[^\n{=;]+/);
+	return closeParen + 1 + (retMatch ? retMatch[0].length : 0);
 }
 
 interface QuerySource {
@@ -502,9 +540,12 @@ function extractReferencedEntities(query: string, sourceOffsetAt: (index: number
 function parseMethodParametersWithOffsets(
 	paramsText: string,
 	baseOffset: number,
+	isKotlin = false,
 ): JpqlMethodSignature['parameters'] {
 	return splitTopLevelParameters(paramsText, baseOffset).map((part) => {
-		const parsed = parseJavaParameters(part.text, part.startOffset)[0];
+		const parsed = isKotlin
+			? parseKotlinParameters(part.text)[0]
+			: parseJavaParameters(part.text, part.startOffset)[0];
 		if (!parsed) {
 			return undefined;
 		}
@@ -512,14 +553,15 @@ function parseMethodParametersWithOffsets(
 		// (i.e. before any existing annotations/modifiers and the type keyword).
 		// It is used by the quick-fix to insert @Param in the correct position.
 		const typeStartOffset = part.startOffset + part.text.search(/\S/);
+		const nameOffset = isKotlin ? part.startOffset + parsed.nameOffset : parsed.nameOffset;
 		return {
 			name: parsed.name,
 			type: parsed.type,
 			isParamAnnotated: parsed.isParamAnnotated,
 			paramName: parsed.paramName,
 			typeStartOffset,
-			startOffset: parsed.nameOffset,
-			endOffset: parsed.nameOffset + parsed.name.length,
+			startOffset: nameOffset,
+			endOffset: nameOffset + parsed.name.length,
 		};
 	}).filter((parameter): parameter is NonNullable<typeof parameter> => parameter !== undefined);
 }

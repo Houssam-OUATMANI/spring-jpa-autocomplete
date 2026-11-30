@@ -8,44 +8,51 @@ export interface RepositoryMethodGenerationInput {
 	readonly kind: RepositoryMethodKind;
 	readonly operator?: RepositoryQueryOperator;
 	readonly returnType?: string;
+	readonly language?: 'java' | 'kotlin';
 }
 
 export function generateRepositoryMethod(input: RepositoryMethodGenerationInput): string {
+	const isKotlin = input.language === 'kotlin';
 	const suffix = capitalize(input.propertyName);
 	const operator = input.operator && input.operator !== 'Equals' ? input.operator : '';
 	const methodSuffix = `${suffix}${operator}`;
 	const parameterType = input.operator === 'In' || input.operator === 'NotIn' ? `Collection<${input.propertyType}>` : input.propertyType;
+	const formatParam = (name: string, type: string) => isKotlin ? `${name}: ${type}` : `${type} ${name}`;
 	const parameter = ['IsNull', 'IsNotNull', 'True', 'False'].includes(input.operator ?? '')
 		? ''
 		: input.operator === 'Between'
-		? `${input.propertyType} ${input.propertyName}Start, ${input.propertyType} ${input.propertyName}End`
-		: `${parameterType} ${input.propertyName}`;
+		? `${formatParam(`${input.propertyName}Start`, input.propertyType)}, ${formatParam(`${input.propertyName}End`, input.propertyType)}`
+		: formatParam(input.propertyName, parameterType);
 	const pageableParameter = /^(?:Page|Slice)</.test(input.returnType ?? '')
-		? `${parameter ? ', ' : ''}Pageable pageable`
+		? `${parameter ? ', ' : ''}${formatParam('pageable', 'Pageable')}`
 		: '';
 	const parameters = `${parameter}${pageableParameter}`;
+	const formatSignature = (returnType: string, methodName: string, params: string) =>
+		isKotlin
+			? `fun ${methodName}(${params})${returnType === 'Unit' ? '' : `: ${returnType}`}`
+			: `${returnType} ${methodName}(${params});`;
 
 	switch (input.kind) {
 		case 'exists':
-			return `boolean existsBy${methodSuffix}(${parameter});`;
+			return formatSignature(isKotlin ? 'Boolean' : 'boolean', `existsBy${methodSuffix}`, parameter);
 		case 'count':
-			return `long countBy${methodSuffix}(${parameter});`;
+			return formatSignature(isKotlin ? 'Long' : 'long', `countBy${methodSuffix}`, parameter);
 		case 'delete':
-			return `void deleteBy${methodSuffix}(${parameter});`;
+			return formatSignature(isKotlin ? 'Unit' : 'void', `deleteBy${methodSuffix}`, parameter);
 		case 'remove':
-			return `void removeBy${methodSuffix}(${parameter});`;
+			return formatSignature(isKotlin ? 'Unit' : 'void', `removeBy${methodSuffix}`, parameter);
 		case 'stream':
-			return `Stream<${input.entityName}> streamBy${methodSuffix}(${parameter});`;
+			return formatSignature(`Stream<${input.entityName}>`, `streamBy${methodSuffix}`, parameter);
 		case 'read':
-			return `${input.returnType ?? `Optional<${input.entityName}>`} readBy${methodSuffix}(${parameters});`;
+			return formatSignature(input.returnType ?? `Optional<${input.entityName}>`, `readBy${methodSuffix}`, parameters);
 		case 'get':
-			return `${input.returnType ?? `Optional<${input.entityName}>`} getBy${methodSuffix}(${parameters});`;
+			return formatSignature(input.returnType ?? `Optional<${input.entityName}>`, `getBy${methodSuffix}`, parameters);
 		case 'query':
-			return `${input.returnType ?? `Optional<${input.entityName}>`} queryBy${methodSuffix}(${parameters});`;
+			return formatSignature(input.returnType ?? `Optional<${input.entityName}>`, `queryBy${methodSuffix}`, parameters);
 		case 'search':
-			return `${input.returnType ?? `Optional<${input.entityName}>`} searchBy${methodSuffix}(${parameters});`;
+			return formatSignature(input.returnType ?? `Optional<${input.entityName}>`, `searchBy${methodSuffix}`, parameters);
 		default:
-			return `${input.returnType ?? `Optional<${input.entityName}>`} findBy${methodSuffix}(${parameters});`;
+			return formatSignature(input.returnType ?? `Optional<${input.entityName}>`, `findBy${methodSuffix}`, parameters);
 	}
 }
 

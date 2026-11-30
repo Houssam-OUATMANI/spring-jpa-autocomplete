@@ -67,7 +67,7 @@ interface WorkerResponse {
 	readonly error?: string;
 }
 
-const REPOSITORY_ENTITY = /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor|Repository|RevisionRepository)\s*<\s*([A-Z]\w*)/g;
+const REPOSITORY_ENTITY = /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|ReactiveCrudRepository|CoroutineCrudRepository|CrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor|Repository|RevisionRepository)\s*<\s*([A-Z]\w*)/g;
 const ALWAYS_EXCLUDED_JAVA_DIRECTORIES = new Set([
 	'node_modules', 'target', 'build', 'out', '.gradle', '.vscode-test',
 	'.git', '.idea', '.settings', '.vscode', 'bin', 'dist',

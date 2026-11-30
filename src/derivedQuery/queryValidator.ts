@@ -40,7 +40,7 @@ const PARAMETERLESS_OPERATORS = new Set([
 
 const TWO_PARAMETER_OPERATORS = new Set(['Between']);
 const RETURN_TYPE_WRAPPERS = new Set([
-	'optional', 'list', 'set', 'collection', 'iterable', 'stream', 'page', 'slice', 'window', 'mono', 'flux', 'future', 'completablefuture',
+	'optional', 'list', 'set', 'collection', 'iterable', 'stream', 'page', 'slice', 'window', 'mono', 'flux', 'flow', 'future', 'completablefuture',
 ]);
 const STRING_ONLY_OPERATORS = new Set([
 	'StartingWith', 'IsStartingWith', 'EndingWith', 'IsEndingWith',
@@ -247,7 +247,7 @@ function validateReturnType(
 }
 
 function findKnownEntityType(type: string, knownEntityNames: readonly string[]): string | undefined {
-	const normalized = type.replace(/\s+/g, '');
+	const normalized = type.replace(/\s+/g, '').replace(/\?/g, '');
 	const genericStart = normalized.indexOf('<');
 	let returnedType = normalized;
 	if (genericStart >= 0) {
@@ -357,7 +357,7 @@ function validateParameters(
 }
 
 function normalizeType(type: string): string {
-	return type.replace(/\s+/g, '').replace(/java\.lang\./g, '').replace(/java\.util\./g, '').toLowerCase();
+	return type.replace(/\s+/g, '').replace(/\?/g, '').replace(/java\.lang\./g, '').replace(/java\.util\./g, '').toLowerCase();
 }
 
 function areCompatibleTypes(actual: string, expected: string): boolean {

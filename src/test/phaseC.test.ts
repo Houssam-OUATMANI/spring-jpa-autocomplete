@@ -8,6 +8,9 @@ import { validateJpaEntities } from '../entityValidator';
 import { SpringJpaHoverProvider } from '../navigation/hoverProvider';
 import { parseMigrationSchemas } from '../jpql/migrationSchema';
 import { validateNativeSqlColumns } from '../jpql/nativeSqlValidator';
+import { isRepositoryMethodContext } from '../jpaKeywords';
+import { generateRepositoryMethod } from '../repositoryGenerator';
+import { SpringJpaCodeActionProvider } from '../actions/codeActionProvider';
 
 suite('Phase C Features Test Suite', () => {
 	const userProperties = [
@@ -300,5 +303,82 @@ suite('Phase C Features Test Suite', () => {
 
 		const props = findEntityProperties(ktRepoSource, [ktEntity], 'User', ktRepoUri);
 		assert.ok(props.some((p) => p.name === 'email'));
+	});
+
+	test('Kotlin parity: CoroutineCrudRepository context, @Query validation, Hover preview, generator, and Quick-Fix', async () => {
+		const ktPrefix = 'interface UserStore : CoroutineCrudRepository<User, UUID> {\n  suspend fun findBy';
+		assert.strictEqual(isRepositoryMethodContext(ktPrefix), true, 'Kotlin repository with : should enable derived completion');
+
+		const ktEntityUri = vscode.Uri.parse('file:///workspace/src/main/kotlin/com/example/User.kt');
+		const ktEntity = parseEntity('package com.example\n@Entity data class User(@Id val id: Long, val email: String)', ktEntityUri)!;
+
+		const ktRepoSource = [
+			'package com.example',
+			'interface UserStore : CoroutineCrudRepository<User, Long> {',
+			'  @Query("SELECT u FROM User u WHERE u.email = :email")',
+			'  suspend fun findActive(@Param("email") email: String?): Flow<User>',
+			'}',
+		].join('\n');
+		const queries = extractAllJpqlQueries(ktRepoSource, [ktEntity]);
+		assert.strictEqual(queries.length, 1);
+		assert.strictEqual(queries[0].methodSignature?.methodName, 'findActive');
+		assert.strictEqual(queries[0].methodSignature?.parameters[0]?.type, 'String?');
+		assert.strictEqual(validateJpql(queries[0], [ktEntity]).length, 0, 'Flow<User> with String? @Param should validate cleanly');
+
+		const index = WorkspaceEntityIndex.getInstance();
+		index.clear(false);
+		index.updateDocument({
+			uri: ktEntityUri,
+			languageId: 'kotlin',
+			getText: () => 'package com.example\n@Entity data class User(@Id val id: Long, val email: String)',
+		} as any);
+
+		const ktDerivedRepo = [
+			'package com.example',
+			'interface UserRepository : JpaRepository<User, Long> {',
+			'  suspend fun findByEmailIgnoreCase(email: String): User?',
+			'}',
+		].join('\n');
+		const methodOffset = ktDerivedRepo.indexOf('findByEmailIgnoreCase');
+		const ktRepoDoc = {
+			uri: vscode.Uri.parse('file:///workspace/src/main/kotlin/com/example/UserRepository.kt'),
+			languageId: 'kotlin',
+			getText: (range?: vscode.Range) => range ? ktDerivedRepo.slice(range.start.character, range.end.character) : ktDerivedRepo,
+			offsetAt: (pos: vscode.Position) => pos.character,
+			getWordRangeAtPosition: () => new vscode.Range(new vscode.Position(0, methodOffset), new vscode.Position(0, methodOffset + 'findByEmailIgnoreCase'.length)),
+		} as any;
+		const hover = await new SpringJpaHoverProvider().provideHover(ktRepoDoc, new vscode.Position(0, methodOffset + 4), {} as any);
+		assert.ok(hover, 'Hover preview should work for Kotlin fun derived queries');
+		assert.ok((hover.contents[0] as vscode.MarkdownString).value.includes('LOWER(u.email) = LOWER(:email)'));
+
+		assert.strictEqual(
+			generateRepositoryMethod({ entityName: 'User', propertyName: 'email', propertyType: 'String', kind: 'find', language: 'kotlin' }),
+			'fun findByEmail(email: String): Optional<User>',
+		);
+		assert.strictEqual(
+			generateRepositoryMethod({ entityName: 'User', propertyName: 'email', propertyType: 'String', kind: 'exists', language: 'kotlin' }),
+			'fun existsByEmail(email: String): Boolean',
+		);
+
+		const codeActionProvider = new SpringJpaCodeActionProvider();
+		const ktLine = '  fun findByEmail(): User?';
+		const diag = new vscode.Diagnostic(new vscode.Range(new vscode.Position(0, 6), new vscode.Position(0, 17)), 'Missing param', vscode.DiagnosticSeverity.Error) as any;
+		diag.source = 'spring-jpa';
+		diag.code = 'MISSING_PARAMETER';
+		diag.missingParams = [{ name: 'email', type: 'String' }];
+		const actions = codeActionProvider.provideCodeActions(
+			{
+				uri: vscode.Uri.parse('file:///workspace/UserRepository.kt'),
+				languageId: 'kotlin',
+				lineAt: () => ({ text: ktLine }),
+			} as any,
+			diag.range,
+			{ diagnostics: [diag] } as any,
+			{} as any,
+		);
+		assert.strictEqual(actions.length, 1);
+		assert.ok(actions[0].title.includes('email: String'), `Expected Kotlin parameter syntax, got: ${actions[0].title}`);
+
+		index.clear(false);
 	});
 });

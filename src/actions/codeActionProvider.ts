@@ -159,7 +159,8 @@ export class SpringJpaCodeActionProvider implements vscode.CodeActionProvider {
 					if (closeParen >= 0) {
 						const parenPos = new vscode.Position(diagnostic.range.start.line, closeParen);
 						const hasParamsBefore = lineText.slice(0, closeParen).trim().slice(-1) !== '(';
-						const parameters = missingParams.map(({ type, name }) => `${type} ${name}`).join(', ');
+						const isKotlin = document.languageId === 'kotlin' || document.uri.path.endsWith('.kt');
+						const parameters = missingParams.map(({ type, name }) => isKotlin ? `${name}: ${type}` : `${type} ${name}`).join(', ');
 						const insertion = hasParamsBefore ? `, ${parameters}` : parameters;
 
 						const action = new vscode.CodeAction(
@@ -376,18 +377,19 @@ function parseMissingParameters(message: string): { name: string; type: string }
 
 function addImportIfMissing(edit: vscode.WorkspaceEdit, document: vscode.TextDocument, importName: string): void {
 	const text = document.getText();
-	if (new RegExp(`\\bimport\\s+${importName.replace(/\./g, '\\.')}\\s*;`).test(text)) {
+	const isKotlin = document.languageId === 'kotlin' || document.uri.path.endsWith('.kt');
+	if (new RegExp(`\\bimport\\s+${importName.replace(/\./g, '\\.')}\\b`).test(text)) {
 		return;
 	}
 	const pkg = importName.slice(0, importName.lastIndexOf('.'));
-	if (new RegExp(`\\bimport\\s+${pkg.replace(/\./g, '\\.')}\\.\\*;`).test(text)) {
+	if (new RegExp(`\\bimport\\s+${pkg.replace(/\./g, '\\.')}\\.\\*`).test(text)) {
 		return;
 	}
 
-	const packageMatch = /\bpackage\s+[\w.]+\s*;/.exec(text);
+	const packageMatch = /\bpackage\s+[\w.]+\s*;?/.exec(text);
 	const offset = packageMatch ? packageMatch.index + packageMatch[0].length : 0;
 	const pos = typeof document.positionAt === 'function'
 		? document.positionAt(offset)
 		: new vscode.Position(0, offset);
-	edit.insert(document.uri, pos, `\n\nimport ${importName};`);
+	edit.insert(document.uri, pos, `\n\nimport ${importName}${isKotlin ? '' : ';'}`);
 }
