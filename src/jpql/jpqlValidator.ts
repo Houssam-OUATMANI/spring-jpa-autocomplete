@@ -20,7 +20,7 @@ export function validateJpql(
 	knownEntities: readonly EntityInfo[],
 ): readonly JpqlDiagnostic[] {
 	const diagnostics: JpqlDiagnostic[] = [];
-	const entityMap = createEntityLookup(knownEntities, queryInfo.repositoryPackage, queryInfo.repositoryImports.map((name) => `import ${name};`).join('\n'));
+	const entityMap = createEntityLookup(knownEntities, queryInfo.repositoryPackage, queryInfo.repositoryImports.map((name) => `import ${name};`).join('\n'), queryInfo.contextUri);
 
 	// 1. Validate entities (skip if native SQL)
 	if (!queryInfo.isNative && knownEntities.length > 0) {

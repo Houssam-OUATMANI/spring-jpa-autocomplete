@@ -224,6 +224,8 @@ export class WorkspaceEntityIndex {
 	private isInitialized = false;
 	private initPromise: Promise<void> | undefined;
 	private storage: StorageMemento | undefined;
+	private storageDirUri: vscode.Uri | undefined;
+	private storageFileUri: vscode.Uri | undefined;
 	private persistTimer: ReturnType<typeof setTimeout> | undefined;
 	private worker: Worker | undefined;
 	private workerRequestId = 0;
@@ -244,6 +246,15 @@ export class WorkspaceEntityIndex {
 
 	public setStorage(storage: StorageMemento | undefined): void {
 		this.storage = storage;
+	}
+
+	public setStorageUri(storageDirUri: vscode.Uri | undefined): void {
+		this.storageDirUri = storageDirUri;
+		if (storageDirUri && typeof vscode.Uri?.joinPath === 'function') {
+			this.storageFileUri = vscode.Uri.joinPath(storageDirUri, 'entity-index-cache.json');
+		} else {
+			this.storageFileUri = undefined;
+		}
 	}
 
 	public async ensureInitialized(): Promise<void> {
@@ -305,10 +316,20 @@ export class WorkspaceEntityIndex {
 		}
 	}
 
-	public async discoverMissingEntity(entityName: string, contextUri?: vscode.Uri): Promise<EntityInfo | undefined> {
-		if (typeof vscode.workspace?.findFiles !== 'function') {
+	public async discoverMissingEntity(
+		entityName: string,
+		contextUri?: vscode.Uri,
+		visited = new Set<string>(),
+		depth = 0,
+	): Promise<EntityInfo | undefined> {
+		if (typeof vscode.workspace?.findFiles !== 'function' || depth > 2) {
 			return undefined;
 		}
+		const nameKey = entityName.toLowerCase();
+		if (visited.has(nameKey)) {
+			return undefined;
+		}
+		visited.add(nameKey);
 		try {
 			const includeTestSources = this.includeTestSources();
 			const excluded = includeTestSources
@@ -348,10 +369,27 @@ export class WorkspaceEntityIndex {
 						// ignore
 					}
 				}
-				const matching = this.getEntitiesForUri(uri).find((e) => e.name.toLowerCase() === entityName.toLowerCase());
+				const matching = this.getEntitiesForUri(uri).find((e) => e.name.toLowerCase() === nameKey);
 				if (matching) {
-					if (matching.superclassName && !this.getEntity(matching.superclassName)) {
-						await this.discoverMissingEntity(matching.superclassName, uri);
+					const hasScopedEntity = (targetName: string): boolean => {
+						const existing = this.entitiesByName.get(targetName.toLowerCase()) ?? [];
+						return existing.some((e) => isSameOrSharedModule(e.uri, uri));
+					};
+					if (matching.superclassName && !hasScopedEntity(matching.superclassName)) {
+						await this.discoverMissingEntity(matching.superclassName, uri, visited, depth + 1);
+					}
+					for (const prop of matching.properties) {
+						if (!prop.relation && !prop.targetEntity) {
+							continue;
+						}
+						const relatedNames = prop.targetEntity
+							? [prop.targetEntity]
+							: referencedEntityNames(prop.type);
+						for (const relatedName of relatedNames) {
+							if (!hasScopedEntity(relatedName)) {
+								await this.discoverMissingEntity(relatedName, uri, visited, depth + 1);
+							}
+						}
 					}
 					return matching;
 				}
@@ -385,13 +423,44 @@ export class WorkspaceEntityIndex {
 			clearTimeout(this.persistTimer);
 			this.persistTimer = undefined;
 		}
-		if (clearDisk && this.storage) {
-			void this.storage.update(CACHE_STORAGE_KEY, undefined);
+		if (clearDisk) {
+			if (this.storage) {
+				void this.storage.update(CACHE_STORAGE_KEY, undefined);
+			}
+			if (this.storageFileUri && typeof vscode.workspace?.fs?.delete === 'function') {
+				void Promise.resolve(vscode.workspace.fs.delete(this.storageFileUri)).catch(() => {
+					// ignore if file does not exist
+				});
+			}
 		}
 	}
 
+	private async loadCachedData(): Promise<WorkspaceCacheData | undefined> {
+		if (this.storageFileUri && typeof vscode.workspace?.fs?.readFile === 'function') {
+			try {
+				const bytes = await vscode.workspace.fs.readFile(this.storageFileUri);
+				const parsed = JSON.parse(Buffer.from(bytes).toString('utf8')) as WorkspaceCacheData;
+				if (parsed && parsed.version === CACHE_VERSION && parsed.files) {
+					return parsed;
+				}
+			} catch {
+				// Fall back to legacy Memento storage if file cache does not exist yet
+			}
+		}
+		try {
+			const cachedData = this.storage?.get<WorkspaceCacheData>(CACHE_STORAGE_KEY);
+			if (cachedData && cachedData.version === CACHE_VERSION && cachedData.files) {
+				return cachedData;
+			}
+		} catch {
+			// ignore storage errors
+		}
+		return undefined;
+	}
+
 	public async persistCache(): Promise<void> {
-		if (!this.storage) {
+		const useFileStorage = Boolean(this.storageFileUri && typeof vscode.workspace?.fs?.writeFile === 'function');
+		if (!useFileStorage && !this.storage) {
 			return;
 		}
 		const files: Record<string, CachedFileEntry> = {};
@@ -417,10 +486,26 @@ export class WorkspaceEntityIndex {
 			version: CACHE_VERSION,
 			files,
 		};
-		try {
-			await this.storage.update(CACHE_STORAGE_KEY, cache);
-		} catch {
-			// ignore storage errors
+		if (useFileStorage && this.storageFileUri) {
+			try {
+				if (this.storageDirUri && typeof vscode.workspace?.fs?.createDirectory === 'function') {
+					await vscode.workspace.fs.createDirectory(this.storageDirUri);
+				}
+				await vscode.workspace.fs.writeFile(this.storageFileUri, Buffer.from(JSON.stringify(cache), 'utf8'));
+				if (this.storage?.get(CACHE_STORAGE_KEY) !== undefined) {
+					await this.storage.update(CACHE_STORAGE_KEY, undefined);
+				}
+				return;
+			} catch {
+				// Fall back to Memento storage if file write fails
+			}
+		}
+		if (this.storage) {
+			try {
+				await this.storage.update(CACHE_STORAGE_KEY, cache);
+			} catch {
+				// ignore storage errors
+			}
 		}
 	}
 
@@ -742,16 +827,8 @@ export class WorkspaceEntityIndex {
 				? '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist}/**'
 				: '**/{node_modules,target,build,out,.gradle,.vscode-test,.git,.idea,.settings,.vscode,bin,dist,src/test}/**';
 			const files = await vscode.workspace.findFiles('**/*.java', excluded);
-
-			let cachedFiles: Record<string, CachedFileEntry> | undefined;
-			try {
-				const cachedData = this.storage?.get<WorkspaceCacheData>(CACHE_STORAGE_KEY);
-				if (cachedData && cachedData.version === CACHE_VERSION && cachedData.files) {
-					cachedFiles = cachedData.files;
-				}
-			} catch {
-				cachedFiles = undefined;
-			}
+			const cachedData = await this.loadCachedData();
+			const cachedFiles = cachedData?.files;
 
 			const BATCH_SIZE = 16;
 			for (let i = 0; i < files.length; i += BATCH_SIZE) {

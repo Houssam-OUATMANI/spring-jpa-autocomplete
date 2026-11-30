@@ -1,3 +1,4 @@
+import * as vscode from 'vscode';
 import { EntityInfo } from '../entityModel';
 import { createEntityLookup, referencedEntityNames, resolveEntityPropertyPath } from '../entityDiscovery';
 import { decodeJavaString, maskJavaSource, parseJavaParameters, splitTopLevelParameters } from '../javaParsing';
@@ -18,6 +19,7 @@ export interface JpqlQueryInfo {
 	readonly sourceOffsets: readonly number[];
 	readonly repositoryPackage?: string;
 	readonly repositoryImports: readonly string[];
+	readonly contextUri?: vscode.Uri;
 	readonly isNative: boolean;
 	readonly isModifying?: boolean;
 	readonly isUpdateOrDelete?: boolean;
@@ -55,7 +57,7 @@ export interface JpqlMethodSignature {
 	readonly parameters: readonly { name: string; type: string; isParamAnnotated: boolean; paramName?: string; typeStartOffset: number; startOffset: number; endOffset: number }[];
 }
 
-export function extractAllJpqlQueries(documentText: string, knownEntities: readonly EntityInfo[]): JpqlQueryInfo[] {
+export function extractAllJpqlQueries(documentText: string, knownEntities: readonly EntityInfo[], contextUri?: vscode.Uri): JpqlQueryInfo[] {
 	const queries: JpqlQueryInfo[] = [];
 	const maskedText = maskJavaSource(documentText);
 	const queryAnnotationRegex = /@(Query|NativeQuery)\s*\(/g;
@@ -112,7 +114,7 @@ export function extractAllJpqlQueries(documentText: string, knownEntities: reado
 		};
 
 		// Parse JPQL structure
-		const aliases = resolveAliases(queryContent, knownEntities, documentText.match(/\bpackage\s+([\w.]+)\s*;/)?.[1], documentText);
+		const aliases = resolveAliases(queryContent, knownEntities, documentText.match(/\bpackage\s+([\w.]+)\s*;/)?.[1], documentText, contextUri);
 		const repositoryImports = [...documentText.matchAll(/\bimport\s+([\w.]+)\s*;/g)].map((importMatch) => importMatch[1]);
 		const selectionMatch = queryContent.match(/\bSELECT\s+(?:DISTINCT\s+)?([\s\S]*?)\s+FROM\b/i);
 		const selectedExpression = selectionMatch?.[1].trim();
@@ -160,6 +162,7 @@ export function extractAllJpqlQueries(documentText: string, knownEntities: reado
 			sourceOffsets,
 			repositoryPackage: documentText.match(/\bpackage\s+([\w.]+)\s*;/)?.[1],
 			repositoryImports,
+			contextUri,
 			isNative,
 			isModifying,
 			isUpdateOrDelete,
@@ -304,9 +307,9 @@ const JPQL_CLAUSE_KEYWORDS = new Set([
 	'INNER', 'OUTER', 'FULL', 'CROSS', 'ON', 'IN', 'AS', 'UPDATE', 'DELETE', 'FROM', 'AND', 'OR', 'BY',
 ]);
 
-function resolveAliases(query: string, knownEntities: readonly EntityInfo[], preferredPackage?: string, sourceText?: string): Map<string, string> {
+function resolveAliases(query: string, knownEntities: readonly EntityInfo[], preferredPackage?: string, sourceText?: string, contextUri?: vscode.Uri): Map<string, string> {
 	const aliases = new Map<string, string>();
-	const entityMap = createEntityLookup(knownEntities, preferredPackage, sourceText);
+	const entityMap = createEntityLookup(knownEntities, preferredPackage, sourceText, contextUri);
 
 	// 1. FROM Entity [AS] alias, or UPDATE Entity [AS] alias
 	const fromMatches = query.matchAll(/\b(?:FROM|UPDATE)\s+([A-Z]\w*)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?/gi);
@@ -386,32 +389,11 @@ function extractNamedParameters(query: string, sourceOffsetAt: (index: number) =
 }
 
 function maskJpqlNonPropertyTokens(query: string): string {
-	const chars = [...query];
-	let quote: "'" | '"' | undefined;
-	for (let i = 0; i < chars.length; i++) {
-		if (quote) {
-			if (chars[i] === quote && chars[i + 1] === quote) {
-				chars[i] = ' ';
-				chars[i + 1] = ' ';
-				i++;
-			} else if (chars[i] === quote) {
-				chars[i] = ' ';
-				quote = undefined;
-			} else {
-				chars[i] = ' ';
-			}
-			continue;
-		}
-		if (chars[i] === "'" || chars[i] === '"') {
-			quote = chars[i] as "'" | '"';
-			chars[i] = ' ';
-		}
-	}
-	let result = chars.join('');
-	result = result.replace(/\bNEW\s+([\w$.]+)\s*\(/gi, (match, typeName) => {
-		return match.replace(typeName, ' '.repeat(typeName.length));
-	});
-	return result;
+	return query
+		.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"/g, (match) => ' '.repeat(match.length))
+		.replace(/\bNEW\s+([\w$.]+)\s*\(/gi, (match, typeName: string) => {
+			return match.replace(typeName, ' '.repeat(typeName.length));
+		});
 }
 
 function extractPropertyAccesses(query: string, sourceOffsetAt: (index: number) => number): {

@@ -32,15 +32,21 @@ export function shouldDisplayDiagnostic(mode: DiagnosticDisplayMode, severity: '
 	return mode === 'all' || (mode === 'errors' && severity === 'error') || (mode === 'warnings' && severity === 'warning');
 }
 
+export function isJavaDocument(document: vscode.TextDocument): boolean {
+	return document.languageId === 'java' || document.uri.path.endsWith('.java');
+}
+
 export function hasJpaDiagnosticTargets(text: string): boolean {
-	return /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|CrudRepository|ReactiveCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor)\s*</.test(text)
+	return /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|CrudRepository|ReactiveCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor|(?:Reactive)?MongoTemplate)\s*[<.\s]/.test(text)
+		|| /\bCriteria\s*\.\s*where\s*\(/.test(text)
 		|| /@(Query|NativeQuery|Aggregation|EntityGraph)\s*\(/.test(text)
-		|| /@Entity\b/.test(text);
+		|| /@(?:Entity|Document|MappedSuperclass|Embeddable|Id|EmbeddedId)\b/.test(text);
 }
 
 export function activate(context: vscode.ExtensionContext) {
 	const entityIndex = WorkspaceEntityIndex.getInstance();
 	entityIndex.setStorage(context.workspaceState);
+	entityIndex.setStorageUri(context.storageUri);
 	const diagnosticTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	const output = vscode.window.createOutputChannel('Spring Data JPA Tools');
 	context.subscriptions.push(output);
@@ -65,7 +71,7 @@ export function activate(context: vscode.ExtensionContext) {
 		entityIndex.clear(true);
 		await entityIndex.ensureInitialized();
 		for (const document of vscode.workspace.textDocuments) {
-			if (document.languageId === 'java' && !isExcludedJavaDocument(document)) {
+			if (isJavaDocument(document) && !isExcludedJavaDocument(document)) {
 				await refreshJavaDiagnostics(document);
 			}
 		}
@@ -481,7 +487,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	// 4. Diagnostics Refresh
 	const refreshJavaDiagnostics = async (document: vscode.TextDocument) => {
-		if (document.languageId !== 'java') {
+		if (!isJavaDocument(document)) {
 			return;
 		}
 		if (isExcludedJavaDocument(document)) {
@@ -594,7 +600,7 @@ export function activate(context: vscode.ExtensionContext) {
 		// B. JPQL Query Diagnostics (@Query annotations, multi-line, text blocks, aliases, params)
 		if (hasJpqlQueries) {
 			const jpaEntities = entities.filter((entity) => !entity.isMongoDocument);
-			const jpqlQueries = extractAllJpqlQueries(docText, jpaEntities);
+			const jpqlQueries = extractAllJpqlQueries(docText, jpaEntities, document.uri);
 			const mongoRanges = hasMongoRepository ? getMongoRepositoryRanges(docText) : [];
 			for (const q of jpqlQueries) {
 				if (mongoRanges.some((r) => q.queryStartOffset >= r.start && q.queryStartOffset <= r.end)) {
@@ -710,7 +716,7 @@ export function activate(context: vscode.ExtensionContext) {
 	};
 
 	const scheduleJavaDiagnostics = (document: vscode.TextDocument, cascade = true) => {
-		if (document.languageId !== 'java' || isExcludedJavaDocument(document)) {
+		if (!isJavaDocument(document) || isExcludedJavaDocument(document)) {
 			return;
 		}
 		const key = document.uri.toString();
@@ -726,7 +732,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	const scheduleWorkspaceJavaDiagnostics = (exceptUri?: string) => {
 		for (const document of vscode.workspace.textDocuments) {
-			if (document.languageId === 'java' && document.uri.toString() !== exceptUri && !isExcludedJavaDocument(document) && hasJpaDiagnosticTargets(document.getText())) {
+			if (isJavaDocument(document) && document.uri.toString() !== exceptUri && !isExcludedJavaDocument(document) && hasJpaDiagnosticTargets(document.getText())) {
 				scheduleJavaDiagnostics(document, false);
 			}
 		}

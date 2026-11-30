@@ -3019,4 +3019,162 @@ public class CustomService {
 		(vscode.workspace as any).findFiles = originalFindFiles;
 		(vscode.workspace as any).openTextDocument = originalOpenTextDocument;
 	});
+
+	test('discoverMissingEntity recursively discovers related @ManyToOne entities in the same module', async () => {
+		const index = WorkspaceEntityIndex.getInstance();
+		index.clear(false);
+		clearModuleCache();
+
+		const orderUri = vscode.Uri.parse('file:///workspace/billing-service/src/main/java/com/example/billing/Order.java');
+		const customerUri = vscode.Uri.parse('file:///workspace/billing-service/src/main/java/com/example/billing/Customer.java');
+		const repoUri = vscode.Uri.parse('file:///workspace/billing-service/src/main/java/com/example/billing/OrderRepository.java');
+
+		const originalFindFiles = vscode.workspace.findFiles;
+		const originalOpenTextDocument = vscode.workspace.openTextDocument;
+
+		(vscode.workspace as any).findFiles = async (pattern: string) => {
+			if (pattern.includes('Order.java')) {
+				return [orderUri];
+			}
+			if (pattern.includes('Customer.java')) {
+				return [customerUri];
+			}
+			return [];
+		};
+		(vscode.workspace as any).openTextDocument = async (uri: any) => {
+			const uriStr = uri?.toString?.() ?? '';
+			if (uriStr.includes('Order.java')) {
+				return {
+					uri: orderUri,
+					languageId: 'java',
+					getText: () => 'package com.example.billing; @Entity public class Order { @Id private Long id; @ManyToOne private Customer customer; }',
+				};
+			}
+			if (uriStr.includes('Customer.java')) {
+				return {
+					uri: customerUri,
+					languageId: 'java',
+					getText: () => 'package com.example.billing; @Entity public class Customer { @Id private Long id; private String email; }',
+				};
+			}
+			return { getText: () => '' };
+		};
+
+		const repoDoc = {
+			uri: repoUri,
+			languageId: 'java',
+			getText: () => 'package com.example.billing; public interface OrderRepository extends JpaRepository<Order, Long> {}',
+		} as any;
+
+		const entities = await discoverEntities(repoDoc);
+		const properties = findEntityProperties(repoDoc.getText(), entities, 'Order', repoUri);
+		assert.ok(properties.some((p) => p.name === 'customerEmail'), 'Nested relation property customerEmail should be discovered immediately');
+
+		clearModuleCache();
+		index.clear(false);
+		(vscode.workspace as any).findFiles = originalFindFiles;
+		(vscode.workspace as any).openTextDocument = originalOpenTextDocument;
+	});
+
+	test('WorkspaceEntityIndex persists to storageUri file cache and prunes stale files on scan', async () => {
+		const index = WorkspaceEntityIndex.getInstance();
+		index.clear(false);
+
+		const storageDir = vscode.Uri.parse('file:///workspace/.vscode-storage');
+		const activeUri = vscode.Uri.parse('file:///workspace/src/main/java/com/example/ActiveEntity.java');
+		const staleUri = vscode.Uri.parse('file:///workspace/src/main/java/com/example/StaleEntity.java');
+
+		const writtenFiles = new Map<string, Uint8Array>();
+		const originalFs = vscode.workspace.fs;
+		const originalFindFiles = vscode.workspace.findFiles;
+		const originalJoinPath = vscode.Uri.joinPath;
+
+		(vscode.Uri as any).joinPath = (base: vscode.Uri, ...segments: string[]) =>
+			vscode.Uri.parse(`${base.toString().replace(/\/$/, '')}/${segments.join('/')}`);
+
+		(vscode.workspace as any).fs = {
+			...originalFs,
+			createDirectory: async () => undefined,
+			writeFile: async (uri: vscode.Uri, content: Uint8Array) => {
+				writtenFiles.set(uri.toString(), content);
+			},
+			readFile: async (uri: vscode.Uri) => {
+				const found = writtenFiles.get(uri.toString());
+				if (found) {
+					return found;
+				}
+				if (uri.toString() === activeUri.toString()) {
+					return Buffer.from('package com.example; @Entity public class ActiveEntity { @Id private Long id; }', 'utf8');
+				}
+				throw new Error('File not found');
+			},
+			stat: async () => ({ mtime: 100, size: 75 }),
+			delete: async (uri: vscode.Uri) => {
+				writtenFiles.delete(uri.toString());
+			},
+		};
+
+		index.setStorageUri(storageDir);
+		index.updateDocument({
+			uri: activeUri,
+			languageId: 'java',
+			getText: () => 'package com.example; @Entity public class ActiveEntity { @Id private Long id; }',
+		} as any);
+		index.updateDocument({
+			uri: staleUri,
+			languageId: 'java',
+			getText: () => 'package com.example; @Entity public class StaleEntity { @Id private Long id; }',
+		} as any);
+
+		await index.persistCache();
+		const cacheUriStr = `${storageDir.toString()}/entity-index-cache.json`;
+		assert.ok(writtenFiles.has(cacheUriStr), 'Cache should be written to entity-index-cache.json under storageUri');
+
+		// Reset in-memory state while keeping file cache, and simulate StaleEntity.java deleted on disk
+		index.clear(false);
+		index.setStorageUri(storageDir);
+		(vscode.workspace as any).findFiles = async () => [activeUri];
+		await index.ensureInitialized();
+
+		assert.ok(index.getEntity('ActiveEntity'), 'ActiveEntity should be rehydrated');
+		assert.strictEqual(index.getEntity('StaleEntity'), undefined, 'StaleEntity missing from workspace should be pruned');
+
+		index.setStorageUri(undefined);
+		index.clear(false);
+		(vscode.workspace as any).fs = originalFs;
+		(vscode.workspace as any).findFiles = originalFindFiles;
+		(vscode.Uri as any).joinPath = originalJoinPath;
+	});
+
+	test('hasJpaDiagnosticTargets recognizes @Document, @MappedSuperclass, @Embeddable, @Id, and MongoTemplate', () => {
+		assert.strictEqual(hasJpaDiagnosticTargets('@Document("users") public class UserDoc {}'), true);
+		assert.strictEqual(hasJpaDiagnosticTargets('@MappedSuperclass public class BaseEntity {}'), true);
+		assert.strictEqual(hasJpaDiagnosticTargets('@Embeddable public class Address {}'), true);
+		assert.strictEqual(hasJpaDiagnosticTargets('public class Book { @Id private Long id; }'), true);
+		assert.strictEqual(hasJpaDiagnosticTargets('mongoTemplate.find(Query.query(Criteria.where("name").is("a")), User.class);'), true);
+		assert.strictEqual(hasJpaDiagnosticTargets('public class PlainDto { private String name; }'), false);
+	});
+
+	test('validateJpql uses contextUri to resolve homonymous entities across microservices', () => {
+		const serviceAUserUri = vscode.Uri.parse('file:///workspace/service-a/src/main/java/com/example/a/User.java');
+		const serviceBUserUri = vscode.Uri.parse('file:///workspace/service-b/src/main/java/com/example/b/User.java');
+		const serviceBRepoUri = vscode.Uri.parse('file:///workspace/service-b/src/main/java/com/example/b/UserRepository.java');
+
+		const entities = [
+			parseEntity('package com.example.a; @Entity public class User { @Id private Long id; private String serviceAOnly; }', serviceAUserUri)!,
+			parseEntity('package com.example.b; @Entity public class User { @Id private Long id; private String serviceBOnly; }', serviceBUserUri)!,
+		];
+		const repoSource = [
+			'package com.example.b;',
+			'public interface UserRepository extends JpaRepository<User, Long> {',
+			'  @Query("SELECT u.serviceBOnly FROM User u")',
+			'  List<String> findServiceBValues();',
+			'}',
+		].join('\n');
+
+		const queries = extractAllJpqlQueries(repoSource, entities, serviceBRepoUri);
+		assert.strictEqual(queries.length, 1);
+		const diagnostics = validateJpql(queries[0], entities);
+		assert.strictEqual(diagnostics.length, 0, 'service-b UserRepository should resolve service-b User via contextUri');
+	});
 });
