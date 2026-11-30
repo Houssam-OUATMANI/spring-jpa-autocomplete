@@ -211,7 +211,7 @@ export function createJpqlCompletions(
 				snippet.detail = `JPQL Function: ${fn}`;
 				if (doc) {
 					snippet.documentation = new vscode.MarkdownString(
-						`**JPQL Function**\n\n### ${fn}\n${doc.description}\n\n**Syntaxe**\n\`${doc.syntax}\`\n\n**Exemple**\n\`${doc.useCase}\``,
+						`**JPQL Function**\n\n### ${fn}\n${doc.description}\n\n**Syntax**\n\`${doc.syntax}\`\n\n**Example**\n\`${doc.useCase}\``,
 					);
 				}
 				snippet.sortText = `1_${fn}`;
@@ -235,7 +235,7 @@ export function createJpqlCompletions(
 				const doc = getJpqlDocumentation(kw);
 				if (doc) {
 					item.documentation = new vscode.MarkdownString(
-						`**JPQL ${doc.kind}**\n\n### ${doc.title}\n${doc.description}\n\n**Syntaxe**\n\`${doc.syntax}\`\n\n**Exemple**\n\`${doc.useCase}\``,
+						`**JPQL ${doc.kind}**\n\n### ${doc.title}\n${doc.description}\n\n**Syntax**\n\`${doc.syntax}\`\n\n**Example**\n\`${doc.useCase}\``,
 					);
 				}
 				item.sortText = `2_${kw}`;

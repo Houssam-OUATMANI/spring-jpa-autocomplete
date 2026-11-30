@@ -381,4 +381,31 @@ suite('Phase C Features Test Suite', () => {
 
 		index.clear(false);
 	});
+
+	test('Kotlin @field:Id, @field:Column, trailing comma, and data class produce zero false entity diagnostics', () => {
+		const uri = vscode.Uri.parse('file:///workspace/src/main/kotlin/com/example/User.kt');
+		const sourceWithFieldId = [
+			'package com.example',
+			'@Entity',
+			'data class User(',
+			'    @field:Id val id: UUID,',
+			'    @field:Column(unique = true) val username: String,',
+			'    @field:Column(unique = true) val email: String,',
+			'    val password: String,',
+			')',
+		].join('\n');
+
+		const entity = parseEntity(sourceWithFieldId, uri);
+		assert.ok(entity, 'Kotlin data class with @field:Id should be parsed');
+		assert.strictEqual(entity.properties.length, 4);
+		assert.strictEqual(entity.properties.find((p) => p.name === 'id')?.isId, true);
+		assert.strictEqual(entity.isFinal, false);
+
+		const diags = validateJpaEntities([entity], [entity], sourceWithFieldId);
+		assert.strictEqual(diags.length, 0, `Expected 0 diagnostics, got: ${JSON.stringify(diags)}`);
+
+		const sourceWithPlainId = sourceWithFieldId.replace('@field:Id', '@Id');
+		const entityPlain = parseEntity(sourceWithPlainId, uri)!;
+		assert.strictEqual(validateJpaEntities([entityPlain], [entityPlain], sourceWithPlainId).length, 0);
+	});
 });

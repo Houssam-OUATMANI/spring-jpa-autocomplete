@@ -149,7 +149,7 @@ function createDerivedQueryHover(
 		return undefined;
 	}
 	return new vscode.Hover(
-		new vscode.MarkdownString(`**Spring Data JPA Derived Query**\n\nRequête JPQL équivalente :\n\`\`\`sql\n${jpqlPreview.jpqlQuery}\n\`\`\``),
+		new vscode.MarkdownString(`**Spring Data JPA Derived Query**\n\nEquivalent JPQL query:\n\`\`\`sql\n${jpqlPreview.jpqlQuery}\n\`\`\``),
 		wordRange,
 	);
 }
@@ -191,8 +191,8 @@ function findCompoundJpqlDocumentation(
 }
 
 function formatProperty(name: string, type: string, relation?: string, entityName?: string): string {
-	const relationText = relation ? `\n\nRelation JPA: ${relation}` : '';
-	const ownerText = entityName ? `\n\nEntité: ${entityName}` : '';
+	const relationText = relation ? `\n\nJPA Relation: ${relation}` : '';
+	const ownerText = entityName ? `\n\nEntity: ${entityName}` : '';
 	return `**JPA property** ${name}\n\nType: ${type}${relationText}${ownerText}`;
 }
 
@@ -200,5 +200,5 @@ function formatJpqlDocumentation(documentation: ReturnType<typeof getJpqlDocumen
 	if (!documentation) {
 		return '';
 	}
-	return `**JPQL ${documentation.kind}**\n\n### ${documentation.title}\n${documentation.description}\n\n**Syntaxe**\n\`${documentation.syntax}\`\n\n**Exemple**\n\`${documentation.useCase}\``;
+	return `**JPQL ${documentation.kind}**\n\n### ${documentation.title}\n${documentation.description}\n\n**Syntax**\n\`${documentation.syntax}\`\n\n**Example**\n\`${documentation.useCase}\``;
 }

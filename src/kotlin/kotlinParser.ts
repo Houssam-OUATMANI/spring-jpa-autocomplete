@@ -44,8 +44,9 @@ export function parseKotlinParameters(paramsText: string): ParsedKotlinParameter
 }
 
 const KOTLIN_PACKAGE = /^\s*package\s+([\w.]+)/m;
-const KOTLIN_ENTITY_ANNOTATION = /@(?:[\w$]+\.)*(?:Entity|MappedSuperclass|Embeddable|Document|Table|Id|EmbeddedId)\b/;
-const KOTLIN_CLASS_REGEX = /(?:(?:^|\n)\s*(?:@[A-Za-z_][\w$.]*(?:\([^)]*\))?\s*)*)*(?:(?:public|internal|private|open|abstract|final|data)\s+)*class\s+([A-Z]\w*)/g;
+const USE_SITE = '(?:(?:field|get|set|property|param|setparam|receiver|delegate):)?';
+const KOTLIN_ENTITY_ANNOTATION = /@(?:(?:field|get|set|property|param|setparam|receiver|delegate):)?(?:[\w$]+\.)*(?:Entity|MappedSuperclass|Embeddable|Document|Table|Id|EmbeddedId)\b/;
+const KOTLIN_CLASS_REGEX = /(?:(?:^|\n)\s*(?:@(?:(?:field|get|set|property|param|setparam|receiver|delegate):)?[A-Za-z_][\w$.]*(?:\([^)]*\))?\s*)*)*(?:(?:public|internal|private|open|abstract|final|data)\s+)*class\s+([A-Z]\w*)/g;
 
 function extractBalancedParens(text: string, openIndex: number): { content: string; endIndex: number } | undefined {
 	if (text[openIndex] !== '(') {
@@ -108,22 +109,25 @@ function extractKotlinProperties(
 ): EntityProperty[] {
 	const properties: EntityProperty[] = [];
 	const seen = new Set<string>();
-	const propRegex = /((?:@[A-Za-z_][\w$.]*(?:\([^)]*\))?\s*)*)(?:(?:private|protected|public|internal|override|lateinit)\s+)*(?:val|var)\s+([a-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$.<>?,\s]*?)(?=\s*(?:=|,|\)|$|\n|\/\/|\/\*))/gm;
+	const propRegex = new RegExp(
+		`((?:@${USE_SITE}[A-Za-z_][\\w$.]*(?:\\([^)]*\\))?\\s*)*)(?:(?:private|protected|public|internal|override|lateinit)\\s+)*(?:val|var)\\s+([a-z_$][\\w$]*)\\s*:\\s*([A-Za-z_$][\\w$.?]*(?:\\s*<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\\??)(?=\\s*(?:=|,|\\)|$|\\n|\\/\\/|\\/\\*))`,
+		'gm',
+	);
 
 	let match: RegExpExecArray | null;
 	while ((match = propRegex.exec(rawBody)) !== null) {
 		const annotations = match[1] ?? '';
 		const name = match[2];
-		if (seen.has(name) || /@Transient\b/.test(annotations)) {
+		if (seen.has(name) || new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*Transient\\b`).test(annotations)) {
 			continue;
 		}
 		seen.add(name);
 
 		const { type, isCollection } = parseKotlinType(match[3]);
-		const isId = /@(?:Id|EmbeddedId)\b/.test(annotations);
-		const columnName = annotations.match(/@Column\s*\([^)]*\bname\s*=\s*"([^"]+)"/)?.[1];
-		const mongoFieldName = annotations.match(/@Field\s*\(\s*(?:value\s*=\s*|name\s*=\s*)?"([^"]+)"/)?.[1];
-		const relationMatch = annotations.match(/@(OneToOne|OneToMany|ManyToOne|ManyToMany|ElementCollection|Embedded|EmbeddedId)\b/)?.[1];
+		const isId = new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*(?:Id|EmbeddedId)\\b`).test(annotations);
+		const columnName = annotations.match(new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*Column\\s*\\([^)]*\\bname\\s*=\\s*"([^"]+)"`))?.[1];
+		const mongoFieldName = annotations.match(new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*Field\\s*\\(\\s*(?:value\\s*=\\s*|name\\s*=\\s*)?"([^"]+)"`))?.[1];
+		const relationMatch = annotations.match(new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*(OneToOne|OneToMany|ManyToOne|ManyToMany|ElementCollection|Embedded|EmbeddedId)\\b`))?.[1];
 		const relation = relationMatch ? RELATION_MAP[relationMatch] : undefined;
 		const mappedBy = annotations.match(/\bmappedBy\s*=\s*"([^"]+)"/)?.[1];
 		const fetchMatch = annotations.match(/\bfetch\s*=\s*FetchType\.(EAGER|LAZY)\b/)?.[1] as 'EAGER' | 'LAZY' | undefined;
@@ -191,13 +195,13 @@ export function parseKotlinEntityModels<TUri>(
 			cursor += superMatch[0].length;
 		}
 
-		const isEntity = /@(?:[\w$]+\.)*(?:Entity|Id|EmbeddedId|Table|MappedSuperclass|Embeddable)\b/.test(fullHeader)
-			|| (hasModelAnnotation && /@(?:Id|EmbeddedId)\b/.test(clean));
-		const hasEntityAnnotation = /@(?:[\w$]+\.)*Entity\b/.test(fullHeader);
-		const isMongoDocument = /@(?:[\w$]+\.)*Document\b/.test(fullHeader);
-		const isMappedSuperclass = /@MappedSuperclass\b/.test(fullHeader);
-		const isEmbeddable = /@Embeddable\b/.test(fullHeader);
-		const isFinal = !/\bopen\b|\babstract\b/.test(fullHeader) && isEntity && !isMappedSuperclass;
+		const isEntity = new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*(?:Entity|Id|EmbeddedId|Table|MappedSuperclass|Embeddable)\\b`).test(fullHeader)
+			|| (hasModelAnnotation && new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*(?:Id|EmbeddedId)\\b`).test(clean));
+		const hasEntityAnnotation = new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*Entity\\b`).test(fullHeader);
+		const isMongoDocument = new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*Document\\b`).test(fullHeader);
+		const isMappedSuperclass = new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*MappedSuperclass\\b`).test(fullHeader);
+		const isEmbeddable = new RegExp(`@${USE_SITE}(?:[\\w$]+\\.)*Embeddable\\b`).test(fullHeader);
+		const isFinal = /\bfinal\b/.test(fullHeader) && isEntity && !isMappedSuperclass;
 		const entityName = fullHeader.match(/@Entity\s*\(\s*(?:name\s*=\s*)?"([^"]+)"/)?.[1];
 		const tableName = fullHeader.match(/@Table\s*\([^)]*\bname\s*=\s*"([^"]+)"/)?.[1];
 

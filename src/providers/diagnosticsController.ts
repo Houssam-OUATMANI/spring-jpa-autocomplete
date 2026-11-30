@@ -33,7 +33,7 @@ export function hasJpaDiagnosticTargets(text: string): boolean {
 	return /\b(?:JpaRepository|MongoRepository|ReactiveMongoRepository|CrudRepository|ReactiveCrudRepository|ListCrudRepository|PagingAndSortingRepository|JpaSpecificationExecutor|(?:Reactive)?MongoTemplate)\s*[<.\s]/.test(text)
 		|| /\bCriteria\s*\.\s*where\s*\(/.test(text)
 		|| /@(Query|NativeQuery|Aggregation|EntityGraph)\s*\(/.test(text)
-		|| /@(?:Entity|Document|MappedSuperclass|Embeddable|Id|EmbeddedId)\b/.test(text);
+		|| /@(?:(?:field|get|set|property|param|setparam|receiver|delegate):)?(?:Entity|Document|MappedSuperclass|Embeddable|Id|EmbeddedId)\b/.test(text);
 }
 
 export interface DiagnosticsController {
@@ -83,7 +83,7 @@ export function createDiagnosticsController(
 		const hasMongoQueries = mongoMode !== 'off' && /@(Query|Aggregation)\s*\(/.test(docText) && hasMongoRepository;
 		const hasMongoTemplate = mongoMode !== 'off' && /\b(?:Reactive)?MongoTemplate\b/.test(docText) && /\bCriteria\s*\.\s*where\s*\(/.test(docText);
 		const hasEntityGraphs = jpqlMode !== 'off' && /@EntityGraph\s*\(/.test(docText);
-		const hasEntities = derivedMode !== 'off' && /@(?:[\w$]+\.)*(?:Entity|MappedSuperclass|Embeddable|Table|Id|EmbeddedId)\b/.test(docText);
+		const hasEntities = derivedMode !== 'off' && /@(?:(?:field|get|set|property|param|setparam|receiver|delegate):)?(?:[\w$]+\.)*(?:Entity|MappedSuperclass|Embeddable|Table|Id|EmbeddedId)\b/.test(docText);
 		if (!isRepo && !hasJpqlQueries && !hasMongoQueries && !hasMongoTemplate && !hasEntities && !hasEntityGraphs) {
 			diagnostics.set(document.uri, documentDiagnostics);
 			return;
