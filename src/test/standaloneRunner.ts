@@ -19,3 +19,4 @@ if (typeof (global as any).suite !== 'function') {
 // Now import test suites
 require('./extension.test');
 require('./workspace.test');
+require('./phaseC.test');

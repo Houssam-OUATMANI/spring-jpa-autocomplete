@@ -2,13 +2,14 @@ import { EntityInfo } from '../entityModel';
 import { JpqlQueryInfo } from './jpqlParser';
 import { createEntityLookup, resolveEntityPropertyPath } from '../entityDiscovery';
 import { findClosestProperty } from '../propertySuggestions';
+import { validateNativeSqlColumns } from './nativeSqlValidator';
 
 export interface JpqlDiagnostic {
 	readonly message: string;
 	readonly severity: 'error' | 'warning';
 	readonly startOffset: number;
 	readonly endOffset: number;
-	readonly code: 'UNKNOWN_ENTITY' | 'UNKNOWN_PROPERTY' | 'UNKNOWN_ALIAS' | 'MISSING_METHOD_PARAM' | 'UNUSED_METHOD_PARAM' | 'MISSING_PARAM_ANNOTATION' | 'INVALID_RETURN_TYPE' | 'INVALID_PARAMETER_TYPE' | 'MIXED_PARAMETER_STYLE' | 'MISSING_MODIFYING_ANNOTATION' | 'POTENTIAL_N_PLUS_ONE';
+	readonly code: 'UNKNOWN_ENTITY' | 'UNKNOWN_PROPERTY' | 'UNKNOWN_ALIAS' | 'MISSING_METHOD_PARAM' | 'UNUSED_METHOD_PARAM' | 'MISSING_PARAM_ANNOTATION' | 'INVALID_RETURN_TYPE' | 'INVALID_PARAMETER_TYPE' | 'MIXED_PARAMETER_STYLE' | 'MISSING_MODIFYING_ANNOTATION' | 'POTENTIAL_N_PLUS_ONE' | 'UNKNOWN_SQL_COLUMN';
 	readonly paramName?: string;
 	readonly suggestedProperty?: string;
 	readonly suggestedAlias?: string;
@@ -116,6 +117,20 @@ export function validateJpql(
 				});
 			}
 		}
+	}
+
+	// 2b. Validate Native SQL table/column references against known @Table/@Column metadata
+	if (queryInfo.isNative && knownEntities.length > 0) {
+		diagnostics.push(
+			...validateNativeSqlColumns(
+				queryInfo.queryContent,
+				queryInfo.sourceOffsets,
+				knownEntities,
+				queryInfo.repositoryPackage,
+				queryInfo.repositoryImports,
+				queryInfo.contextUri,
+			),
+		);
 	}
 
 	// 3. Validate named parameters vs method parameters
@@ -342,7 +357,7 @@ function validateReturnType(
 	const returnType = normalizeJavaType(queryInfo.methodSignature.returnType);
 	const selectedEntity = queryInfo.dtoProjectionType ? undefined : entityMap.get(selectedType.toLowerCase());
 	const expectedType = normalizeJavaType(selectedEntity?.name ?? selectedType).split('.').pop();
-	const containerType = returnType.match(/^(?:List|Set|Collection|Iterable|Stream|Page|Slice|Optional)<(.+)>$/)?.[1];
+	const containerType = returnType.match(/^(?:List|Set|Collection|Iterable|Stream|Page|Slice|Window|Optional|Mono|Flux)<(.+)>$/)?.[1];
 	const actualType = normalizeJavaType(containerType ?? returnType).split('.').pop();
 	if (actualType === expectedType) {
 		return;

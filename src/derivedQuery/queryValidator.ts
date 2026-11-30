@@ -24,7 +24,7 @@ export interface DerivedMethodValidationDiagnostic {
 	readonly severity: 'error' | 'warning';
 	readonly startOffset: number;
 	readonly endOffset: number;
-	readonly code?: 'INVALID_RETURN_TYPE' | 'MISSING_PARAMETER' | 'EXTRA_PARAMETER' | 'UNKNOWN_PROPERTY' | 'MISSING_PAGEABLE' | 'INVALID_PARAMETER_TYPE';
+	readonly code?: 'INVALID_RETURN_TYPE' | 'MISSING_PARAMETER' | 'EXTRA_PARAMETER' | 'UNKNOWN_PROPERTY' | 'MISSING_PAGEABLE' | 'INVALID_PARAMETER_TYPE' | 'INVALID_OPERATOR_FOR_TYPE';
 	readonly expectedReturnType?: string;
 	readonly missingParam?: { name: string; type: string };
 	readonly missingParams?: readonly { name: string; type: string }[];
@@ -40,8 +40,24 @@ const PARAMETERLESS_OPERATORS = new Set([
 
 const TWO_PARAMETER_OPERATORS = new Set(['Between']);
 const RETURN_TYPE_WRAPPERS = new Set([
-	'optional', 'list', 'set', 'collection', 'iterable', 'stream', 'page', 'slice', 'future', 'completablefuture',
+	'optional', 'list', 'set', 'collection', 'iterable', 'stream', 'page', 'slice', 'window', 'mono', 'flux', 'future', 'completablefuture',
 ]);
+const STRING_ONLY_OPERATORS = new Set([
+	'StartingWith', 'IsStartingWith', 'EndingWith', 'IsEndingWith',
+	'Containing', 'IsContaining', 'NotContaining', 'IsNotContaining', 'Contains',
+	'Like', 'NotLike',
+]);
+const BOOLEAN_ONLY_OPERATORS = new Set(['True', 'IsTrue', 'False', 'IsFalse']);
+const NON_STRING_SCALAR_TYPES = new Set([
+	'byte', 'short', 'int', 'long', 'float', 'double', 'integer', 'bigdecimal', 'biginteger',
+	'boolean', 'uuid', 'date', 'localdate', 'localdatetime', 'localtime', 'instant',
+	'zoneddatetime', 'offsetdatetime',
+]);
+
+function isSpecialSpringDataParameter(paramType: string): boolean {
+	return ['Pageable', 'Sort', 'Limit', 'ScrollPosition'].some((t) => paramType.includes(t))
+		|| /\bClass\s*<[^>]+>/.test(paramType);
+}
 
 export function validateDerivedMethodSignature(
 	signature: MethodSignatureInfo,
@@ -64,9 +80,7 @@ export function validateDerivedMethodSignature(
 			const suggestion = findClosestProperty(predicate.propertyName, properties.map((property) => property.name));
 
 			let inferredType = 'String';
-			const normalParams = signature.parameters.filter(
-				(p) => !['Pageable', 'Sort', 'Limit', 'ScrollPosition'].some((t) => p.type.includes(t)),
-			);
+			const normalParams = signature.parameters.filter((p) => !isSpecialSpringDataParameter(p.type));
 			let normalParamIndex = 0;
 			for (const p of parsed.predicates) {
 				if (p.operator && PARAMETERLESS_OPERATORS.has(p.operator)) {
@@ -102,6 +116,42 @@ export function validateDerivedMethodSignature(
 					inferredType,
 				},
 			});
+		} else {
+			const start = signature.startOffset + signature.rawText.indexOf(signature.methodName) + predicate.startOffset;
+			const end = start + predicate.rawText.length;
+			const propTypeNorm = normalizeType(prop.type);
+			if (predicate.ignoreCase && propTypeNorm !== 'string' && propTypeNorm !== 'charsequence' && propTypeNorm !== 'object') {
+				diagnostics.push({
+					message: `IgnoreCase is only supported on String properties, but '${prop.name}' has type '${prop.type}'.`,
+					severity: 'warning',
+					startOffset: start,
+					endOffset: end,
+					code: 'INVALID_OPERATOR_FOR_TYPE',
+				});
+			}
+			if (predicate.operator && BOOLEAN_ONLY_OPERATORS.has(predicate.operator) && propTypeNorm !== 'boolean' && propTypeNorm !== 'object') {
+				diagnostics.push({
+					message: `Operator '${predicate.operator}' requires a boolean property, but '${prop.name}' has type '${prop.type}'.`,
+					severity: 'error',
+					startOffset: start,
+					endOffset: end,
+					code: 'INVALID_OPERATOR_FOR_TYPE',
+				});
+			} else if (
+				predicate.operator
+				&& STRING_ONLY_OPERATORS.has(predicate.operator)
+				&& !prop.isCollection
+				&& !/^(?:collection|list|set|iterable)</i.test(prop.type)
+				&& NON_STRING_SCALAR_TYPES.has(propTypeNorm)
+			) {
+				diagnostics.push({
+					message: `String operator '${predicate.operator}' is incompatible with property '${prop.name}' of type '${prop.type}'.`,
+					severity: 'error',
+					startOffset: start,
+					endOffset: end,
+					code: 'INVALID_OPERATOR_FOR_TYPE',
+				});
+			}
 		}
 	}
 	for (const order of parsed.orderBy) {
@@ -140,7 +190,7 @@ function validateReturnType(
 	const diagnostics: DerivedMethodValidationDiagnostic[] = [];
 
 	if (parsed.isExists) {
-		if (ret !== 'boolean' && ret !== 'Boolean') {
+		if (!/^(?:boolean|Boolean|Mono<\s*Boolean\s*>)$/.test(ret)) {
 			diagnostics.push({
 				message: `'${parsed.rawMethodName}' must return boolean or Boolean, but returns '${ret}'.`,
 				severity: 'error',
@@ -151,7 +201,7 @@ function validateReturnType(
 			});
 		}
 	} else if (parsed.isCount) {
-		if (!['long', 'Long', 'int', 'Integer'].includes(ret)) {
+		if (!/^(?:long|Long|int|Integer|Mono<\s*(?:Long|Integer)\s*>)$/.test(ret)) {
 			diagnostics.push({
 				message: `'${parsed.rawMethodName}' must return a numeric count type (long or Long), but returns '${ret}'.`,
 				severity: 'error',
@@ -163,7 +213,8 @@ function validateReturnType(
 		}
 	}
 
-	if (!parsed.isExists && !parsed.isCount && !parsed.isDelete && signature.entityName) {
+	const hasDynamicProjection = signature.parameters.some((p) => /\bClass\s*<[^>]+>/.test(p.type));
+	if (!parsed.isExists && !parsed.isCount && !parsed.isDelete && signature.entityName && !hasDynamicProjection) {
 		const returnedEntity = findKnownEntityType(ret, signature.knownEntityNames ?? []);
 		if (returnedEntity && returnedEntity.toLowerCase() !== signature.entityName.toLowerCase()) {
 			const expectedReturnType = replaceEntityType(ret, returnedEntity, signature.entityName);
@@ -226,10 +277,8 @@ function validateParameters(
 ): DerivedMethodValidationDiagnostic[] {
 	const diagnostics: DerivedMethodValidationDiagnostic[] = [];
 
-	// Filter out pagination & sorting parameters
-	const normalParams = signature.parameters.filter(
-		(p) => !['Pageable', 'Sort', 'Limit', 'ScrollPosition'].some((t) => p.type.includes(t)),
-	);
+	// Filter out pagination, sorting, and dynamic projection parameters
+	const normalParams = signature.parameters.filter((p) => !isSpecialSpringDataParameter(p.type));
 
 	// Compute expected parameter count and types
 	interface ExpectedParam {

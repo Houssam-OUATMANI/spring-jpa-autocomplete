@@ -8,7 +8,7 @@ export interface EntityDiagnostic {
 	readonly line: number;
 	readonly character: number;
 	readonly length: number;
-	readonly code: 'MISSING_ID_ANNOTATION' | 'INVALID_MAPPED_BY' | 'FINAL_ENTITY_CLASS' | 'EAGER_COLLECTION_FETCH' | 'MISSING_ENTITY_ANNOTATION';
+	readonly code: 'MISSING_ID_ANNOTATION' | 'INVALID_MAPPED_BY' | 'FINAL_ENTITY_CLASS' | 'EAGER_COLLECTION_FETCH' | 'MISSING_ENTITY_ANNOTATION' | 'LOMBOK_DATA_ON_ENTITY' | 'MISSING_NO_ARG_CONSTRUCTOR';
 	readonly suggestedProperty?: string;
 }
 
@@ -64,6 +64,50 @@ export function validateJpaEntities(
 				length: loc.length,
 				code: 'FINAL_ENTITY_CLASS',
 			});
+		}
+
+		// 2b. Lombok @Data / @ToString with JPA relationships
+		if (entity.isEntity && !entity.isMappedSuperclass && !entity.isEmbeddable && !entity.isProjection) {
+			const hasRelationalProp = entity.properties.some(
+				(p) => p.relation === 'OneToMany' || p.relation === 'ManyToMany' || p.relation === 'ManyToOne' || p.relation === 'OneToOne',
+			);
+			const classHeaderRegex = new RegExp(`(?:@[\\w$]+(?:\\([^)]*\\))?\\s*)*(?:public\\s+|abstract\\s+|final\\s+)*class\\s+${entity.name}\\b`);
+			const classHeader = documentText.match(classHeaderRegex)?.[0] ?? '';
+			if (hasRelationalProp && /@(?:Data|ToString)\b(?!\s*\([^)]*onlyExplicitlyIncluded\s*=\s*true)/.test(classHeader)) {
+				const loc = entity.location ?? { line: 0, character: 0, length: entity.name.length };
+				diagnostics.push({
+					message: `Using Lombok '@Data' or '@ToString' on JPA entity '${entity.name}' with relationships can cause LazyInitializationException or StackOverflowError. Prefer '@Getter'/'@Setter' and exclude relational fields.`,
+					severity: 'warning',
+					line: loc.line,
+					character: loc.character,
+					length: loc.length,
+					code: 'LOMBOK_DATA_ON_ENTITY',
+				});
+			}
+
+			// 2c. Explicit parameterized constructor without no-arg constructor
+			const hasLombokNoArgs = /@NoArgsConstructor\b/.test(classHeader);
+			const ctorRegex = new RegExp(`\\b(?:public|protected|private)?\\s*${entity.name}\\s*\\(([^)]*)\\)\\s*\\{`, 'g');
+			let hasParameterizedCtor = false;
+			let hasNoArgCtor = false;
+			for (const ctorMatch of documentText.matchAll(ctorRegex)) {
+				if (ctorMatch[1].trim().length === 0) {
+					hasNoArgCtor = true;
+				} else {
+					hasParameterizedCtor = true;
+				}
+			}
+			if (hasParameterizedCtor && !hasNoArgCtor && !hasLombokNoArgs) {
+				const loc = entity.location ?? { line: 0, character: 0, length: entity.name.length };
+				diagnostics.push({
+					message: `JPA entity '${entity.name}' declares parameterized constructor(s) without a public or protected no-argument constructor.`,
+					severity: 'warning',
+					line: loc.line,
+					character: loc.character,
+					length: loc.length,
+					code: 'MISSING_NO_ARG_CONSTRUCTOR',
+				});
+			}
 		}
 
 		// 3. Property-level inspections: mappedBy consistency & EAGER collection fetch
