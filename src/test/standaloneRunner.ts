@@ -16,5 +16,6 @@ if (typeof (global as any).suite !== 'function') {
 	(global as any).test = nodeTest.it;
 }
 
-// Now import test suite
+// Now import test suites
 require('./extension.test');
+require('./workspace.test');
